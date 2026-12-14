@@ -2,8 +2,9 @@
    AI layer. Two jobs:
      1. parseResume(text)       - raw resume text -> structured fields
      2. tailorResume(state, jd) - rewrite the resume for a job description
-   Two free providers, both called straight from the browser (or through
-   the site's relay when hosted): Groq first, Google Gemini as the backup.
+   Three providers, called straight from the browser (or through the
+   site's relay when hosted): Groq and Google Gemini are free; Anthropic
+   Claude is paid and used only when it is chosen or has the only key.
    Both are asked for schema-constrained JSON so the reply always fits our
    data model. If the provider in use is busy on every model it offers,
    the same request is handed to the other one.
@@ -48,19 +49,34 @@
       prefer: ['gemini-3.8-flash', 'gemini-3.7-flash', 'gemini-3.5-flash', 'gemini-3.1-pro', 'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite'],
       // Model families Google has retired for new keys.
       dead: /^(models\/)?gemini-(1|2)\./
+    },
+    claude: {
+      id: 'claude', name: 'Anthropic Claude',
+      keyHint: 'Paste your Anthropic API key',
+      keyUrl: 'console.anthropic.com → API keys',
+      note: 'Paid, with no free tier: roughly 1-10 US cents per rewrite depending on the model. Add credit to your account first. Best rewriting quality of the three.',
+      defaultModel: 'claude-opus-5-5',
+      models: [
+        { id: 'claude-opus-5-5', name: 'Claude Opus 5.5', note: 'Best quality, about 10c a rewrite' },
+        { id: 'claude-sonnet-5-5', name: 'Claude Sonnet 5.5', note: 'Strong and cheaper, about 5c' },
+        { id: 'claude-haiku-5-5', name: 'Claude Haiku 5.5', note: 'Cheapest, well under 1c' }
+      ],
+      prefer: ['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5'],
+      // Model families Anthropic has retired.
+      dead: /^claude-(instant|1|2|3)[.-]/
     }
   };
-  const PROVIDER_LIST = [PROVIDERS.groq, PROVIDERS.gemini];
+  // Free providers first, so a paid key is never spent by accident.
+  const PROVIDER_LIST = [PROVIDERS.groq, PROVIDERS.gemini, PROVIDERS.claude];
   const IDS = PROVIDER_LIST.map(p => p.id);
 
   /* ---------------- settings ---------------- */
   function blank() {
-    return {
-      provider: 'groq',   // the larger free quota, so it goes first
-      groq: { key: '', model: PROVIDERS.groq.defaultModel },
-      gemini: { key: '', model: PROVIDERS.gemini.defaultModel },
-      useForParse: true
-    };
+    // One entry per provider, built from the list so adding a provider
+    // cannot leave this out of step.
+    const cfg = { provider: 'groq', useForParse: true };   // free quota first
+    IDS.forEach(p => { cfg[p] = { key: '', model: PROVIDERS[p].defaultModel }; });
+    return cfg;
   }
   function load() {
     let raw = {};
@@ -100,19 +116,32 @@
      keys server-side, so no key ever reaches the browser. */
   const DIRECT = {
     groq: 'https://api.groq.com/openai/v1',
-    gemini: 'https://generativelanguage.googleapis.com/v1beta'
+    gemini: 'https://generativelanguage.googleapis.com/v1beta',
+    claude: 'https://api.anthropic.com/v1'
   };
+  const CLAUDE_VERSION = '2023-06-01';
+  const CLAUDE_BETA = 'server-side-fallback-2026-07-01';
   const CFG = window.APP_CONFIG || {};
   const RELAY = String(CFG.relay || (CFG.groqProxy ? String(CFG.groqProxy).replace(/\/groq\/?$/, '') : '') || '').trim().replace(/\/+$/, '');
   let proxyOk = !!RELAY;          // flipped off if the relay turns out to be missing
   // Which providers the relay has keys for. Optimistic until the health
   // probe answers, so the app never starts in a keyless state by accident.
-  let relayKeys = RELAY ? { groq: true, gemini: true } : {};
+  let relayKeys = RELAY ? { groq: true, gemini: true, claude: true } : {};
   function usingProxy() { return proxyOk; }
   function apiBase(p) { return proxyOk ? `${RELAY}/${p}` : DIRECT[p]; }
   function authHeaders(p, key) {
     if (proxyOk) return {};
-    return p === 'gemini' ? { 'x-goog-api-key': key } : { 'authorization': 'Bearer ' + key };
+    if (p === 'gemini') return { 'x-goog-api-key': key };
+    if (p === 'claude') {
+      return {
+        'x-api-key': key,
+        'anthropic-version': CLAUDE_VERSION,
+        'anthropic-beta': CLAUDE_BETA,
+        // Anthropic requires this to be opted into for calls made from a page.
+        'anthropic-dangerous-direct-browser-access': 'true'
+      };
+    }
+    return { 'authorization': 'Bearer ' + key };
   }
 
   /* If the page was deployed somewhere without the relay (plain static
@@ -135,13 +164,14 @@
     const keys = {};
     const g = String(CFG.groqKey || '').trim(); if (g) keys.groq = { key: g, model: String(CFG.groqModel || '').trim() || PROVIDERS.groq.defaultModel };
     const m = String(CFG.geminiKey || '').trim(); if (m) keys.gemini = { key: m, model: String(CFG.geminiModel || '').trim() || PROVIDERS.gemini.defaultModel };
+    const c = String(CFG.claudeKey || '').trim(); if (c) keys.claude = { key: c, model: String(CFG.claudeModel || '').trim() || PROVIDERS.claude.defaultModel };
     if (!Object.keys(keys).length) return null;
     return keys;
   })();
   function isBuiltIn() { return !!BUILT_IN || proxyOk; }
 
   /* The preferred provider: config's choice if it has a key, else the
-     first one that does (Groq before Gemini). */
+     first one that does, in PROVIDER_LIST order (free before paid). */
   function primary(has) {
     const want = String(CFG.provider || '').trim();
     if (has(want)) return want;
@@ -362,6 +392,67 @@
     return { text, usage: { input: u.promptTokenCount || 0, output: u.candidatesTokenCount || 0 }, model: data.modelVersion || model };
   }
 
+  /* ---------------- transport: Claude ---------------- */
+  const CLAUDE_FALLBACKS = ['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5'];
+
+  function callClaude(args) {
+    return withModelChain('Claude', args, [args.model].concat(CLAUDE_FALLBACKS.filter(m => m !== args.model)), callClaudeOnce);
+  }
+  async function callClaudeOnce({ key, model, system, user, schema, effort, maxTokens, signal, retries }) {
+    const body = {
+      model, max_tokens: maxTokens,
+      stream: true,                       // long answers would otherwise risk a timeout
+      thinking: { type: 'adaptive' },
+      output_config: { effort: effort || 'medium', format: { type: 'json_schema', schema } },
+      fallbacks: 'default',               // server-side retry if a safety classifier declines
+      system,
+      messages: [{ role: 'user', content: user }]
+    };
+    const post = b => sendStream(apiBase('claude') + '/messages', {
+      method: 'POST', signal,
+      headers: Object.assign({ 'content-type': 'application/json' }, authHeaders('claude', key)),
+      body: JSON.stringify(b)
+    }, 'Claude');
+    const detail = r => (r.json && r.json.error && r.json.error.message) || '';
+
+    const res = await postWithRetries(post, body, detail, retries);
+    if (isBusy(res.status, detail(res))) throw busyError(res, 'Claude', detail(res));
+    if (res.status === 404) { const e = httpError(res, 'Claude', detail(res)); e.status = 404; throw e; }
+    if (!res.ok) throw httpError(res, 'Claude', detail(res));
+
+    // Server-sent events: keep the answer text, ignore the thinking blocks.
+    let text = '', block = '', stop = '', used = model, failed = null;
+    const usage = { input: 0, output: 0 };
+    await readEvents(res.res, ev => {
+      switch (ev.type) {
+        case 'error': failed = (ev.error && ev.error.message) || 'Claude reported an error mid-reply.'; break;
+        case 'message_start': {
+          const m = ev.message || {}; used = m.model || used;
+          usage.input = (m.usage || {}).input_tokens || 0;
+          break;
+        }
+        case 'content_block_start': block = (ev.content_block || {}).type || ''; break;
+        case 'content_block_delta': {
+          const d = ev.delta || {};
+          if (block === 'text' && d.type === 'text_delta') text += d.text || '';
+          break;
+        }
+        case 'content_block_stop': block = ''; break;
+        case 'message_delta': {
+          stop = (ev.delta || {}).stop_reason || stop;
+          usage.output = (ev.usage || {}).output_tokens || usage.output;
+          break;
+        }
+      }
+    }, signal);
+    if (failed) throw new Error(failed);
+    if (stop === 'refusal') throw new Error('Claude declined this request. Try rewording the job description.');
+    if (stop === 'max_tokens') throw new Error('The response was cut short. Try a shorter resume or job description, or pick a different model.');
+    text = text.trim();
+    if (!text) throw new Error('Claude returned no text.');
+    return { text, usage, model: used };
+  }
+
   /* ---------------- shared HTTP helpers ---------------- */
   async function send(url, init, label) {
     let res;
@@ -374,8 +465,47 @@
     try { json = await res.json(); } catch (e) { /* leave null */ }
     return { ok: res.ok, status: res.status, json };
   }
+  /* Like send(), but leaves the body unread so it can be streamed. */
+  async function sendStream(url, init, label) {
+    let res;
+    try { res = await fetch(url, init); }
+    catch (e) {
+      if (e.name === 'AbortError') throw e;
+      throw new Error(`Could not reach the ${label} API. Check your internet connection.`);
+    }
+    if (res.ok) return { ok: true, status: res.status, res };
+    let json = null;
+    try { json = await res.json(); } catch (e) { /* leave null */ }
+    return { ok: false, status: res.status, json };
+  }
+  /* Minimal server-sent-events reader: one callback per parsed event. */
+  async function readEvents(res, onEvent, signal) {
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buf = '';
+    try {
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        if (signal && signal.aborted) { const e = new Error('aborted'); e.name = 'AbortError'; throw e; }
+        buf += decoder.decode(value, { stream: true });
+        let cut;
+        while ((cut = buf.indexOf('\n\n')) >= 0) {
+          const frame = buf.slice(0, cut); buf = buf.slice(cut + 2);
+          const data = frame.split('\n').filter(l => l.indexOf('data:') === 0).map(l => l.slice(5).trim()).join('');
+          if (!data) continue;              // comment or keep-alive line
+          let ev = null;
+          try { ev = JSON.parse(data); } catch (e) { continue; }
+          onEvent(ev);
+        }
+      }
+    } finally {
+      try { reader.cancel(); } catch (e) { /* already closed */ }
+    }
+  }
   function httpError(res, label, detail) {
     const d = detail ? ' ' + detail : '';
+    if (/credit balance|insufficient (credit|funds)|billing/i.test(detail)) return new Error(`Your ${label} account is out of credit. Add credit at console.anthropic.com, then try again.`);
     if (res.status === 400 && /api[_ -]?key|API key not valid/i.test(detail)) return new Error(`The ${label} API key was rejected. Check it in AI settings.`);
     if (res.status === 400) return new Error(`${label} rejected the request.${d}`);
     if ((res.status === 401 || res.status === 403) && proxyOk) return new Error(`The site's ${label} key was rejected. The site owner needs to update it.${d}`);
@@ -395,7 +525,7 @@
     catch (e) { throw new Error(`${label} returned something that was not valid JSON. Try again, or switch model in AI settings.`); }
   }
 
-  const TRANSPORT = { groq: callGroq, gemini: callGemini };
+  const TRANSPORT = { groq: callGroq, gemini: callGemini, claude: callClaude };
 
   /* Run on the active provider; if it is busy everywhere and the other
      provider has a key, hand the same request to that one. */
@@ -403,7 +533,9 @@
     const cfg = load();
     const a = active(cfg);
     if (!a || !a.key) throw new Error('No AI key set. Open AI settings to add a free Groq or Gemini key.');
-    const candidates = [a].concat(alternates(cfg));
+    // Never spend a paid key as a silent fallback: Claude runs only when it
+    // is the provider the user picked.
+    const candidates = [a].concat(alternates(cfg).filter(c => c.provider !== 'claude'));
     let lastErr = null;
     for (let i = 0; i < candidates.length; i++) {
       const c = candidates[i];
@@ -545,6 +677,15 @@ ${DATA_MODEL_NOTES}`;
         .filter(m => (m.supportedGenerationMethods || []).includes('generateContent') && /gemini/i.test(m.name || ''))
         .map(m => ({ id: String(m.name || '').replace(/^models\//, ''), name: m.displayName || String(m.name || '').replace(/^models\//, ''), note: '' }))
         .filter(m => m.id && !/embedding|aqa|imagen|veo|tts|image-generation|native-audio|live-/i.test(m.id))
+        .sort((a, b) => rank(spec, a.id) - rank(spec, b.id) || a.id.localeCompare(b.id));
+    }
+    if (provider === 'claude') {
+      const res = await send(apiBase('claude') + '/models?limit=100', { headers: authHeaders('claude', key) }, 'Claude');
+      if (!res.ok) throw httpError(res, 'Claude', (res.json && res.json.error && res.json.error.message) || '');
+      return (res.json.data || [])
+        .map(m => ({ id: String(m.id || ''), name: m.display_name || String(m.id || ''), note: '' }))
+        .filter(m => m.id && !spec.dead.test(m.id))
+        .map(m => spec.models.find(x => x.id === m.id) || m)
         .sort((a, b) => rank(spec, a.id) - rank(spec, b.id) || a.id.localeCompare(b.id));
     }
     const res = await send(apiBase('groq') + '/models', { headers: authHeaders('groq', key) }, 'Groq');

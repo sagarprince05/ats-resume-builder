@@ -1,9 +1,9 @@
 /* Netlify Function: relays the app's AI calls and adds the API keys on
    the server, so no key ever reaches the browser.
 
-   Mapped to /api/* (see `config` below). Set GROQ_API_KEY and/or
-   GEMINI_API_KEY under Site configuration -> Environment variables, then
-   redeploy.
+   Mapped to /api/* (see `config` below). Set GROQ_API_KEY, GEMINI_API_KEY
+   and/or ANTHROPIC_API_KEY under Site configuration -> Environment
+   variables, then redeploy.
 
    Routes:
      GET  /api/health                              -> which keys are set
@@ -11,6 +11,8 @@
      GET  /api/groq/models
      POST /api/gemini/models/<model>:generateContent -> Google Gemini
      GET  /api/gemini/models
+     POST /api/claude/messages                       -> Anthropic Claude
+     GET  /api/claude/models
 
    Free tier: 125,000 invocations a month. */
 
@@ -30,6 +32,15 @@ const PROVIDERS = {
     env: 'GEMINI_API_KEY', base: 'https://generativelanguage.googleapis.com/v1beta/',
     routes: [{ method: 'POST', test: p => /^models\/[\w.-]+:generateContent$/.test(p) }, { method: 'GET', test: p => p === 'models' }],
     headers: key => ({ 'x-goog-api-key': key })
+  },
+  claude: {
+    env: 'ANTHROPIC_API_KEY', base: 'https://api.anthropic.com/v1/',
+    routes: [{ method: 'POST', test: p => p === 'messages' }, { method: 'GET', test: p => p === 'models' }],
+    headers: key => ({
+      'x-api-key': key,
+      'anthropic-version': '2023-06-01',
+      'anthropic-beta': 'server-side-fallback-2026-07-01'
+    })
   }
 };
 
@@ -39,7 +50,7 @@ export default async (request) => {
   const parts = rel.split('/').filter(Boolean);
   const env = process.env;
   if (parts.join('/') === 'health') {
-    return json({ ok: true, relay: 'ai', keys: { groq: !!env.GROQ_API_KEY, gemini: !!env.GEMINI_API_KEY } });
+    return json({ ok: true, relay: 'ai', keys: { groq: !!env.GROQ_API_KEY, gemini: !!env.GEMINI_API_KEY, claude: !!env.ANTHROPIC_API_KEY } });
   }
   const spec = PROVIDERS[parts[0]];
   const path = parts.slice(1).join('/');
@@ -65,7 +76,11 @@ export default async (request) => {
   });
   return new Response(upstream.body, {
     status: upstream.status,
-    headers: { 'content-type': 'application/json', 'cache-control': 'no-store' }
+    headers: {
+      // Keep the upstream type: Claude answers with a server-sent-event stream.
+      'content-type': upstream.headers.get('content-type') || 'application/json',
+      'cache-control': 'no-store'
+    }
   });
 };
 

@@ -4,12 +4,12 @@
    Leave every key empty in the source tree. The build script injects the
    real keys into the copy that goes inside the .exe:
 
-       powershell -ExecutionPolicy Bypass -File desktop\build.ps1 -GroqKey "gsk_..." -GeminiKey "AQ...."
+       powershell -ExecutionPolicy Bypass -File desktop\build.ps1 -GroqKey "gsk_..." -GeminiKey "AQ...." -ClaudeKey "sk-ant-..."
 
-   Either key alone is enough. With both, Groq is used first and Gemini
-   takes over automatically when Groq is busy (set provider to 'gemini'
-   to reverse that). When any key is baked in, every API-key setting in
-   the app is hidden.
+   Any one key is enough. Groq and Gemini are free and cover for each
+   other; Claude is paid, so it is used only when provider says 'claude'
+   or it holds the only key. When any key is baked in, every API-key
+   setting in the app is hidden.
 
    Hosted copies set relay to the path of the server relay that holds the
    keys (e.g. '/api'); see hosting/HOSTING.md.
@@ -23,6 +23,8 @@ window.APP_CONFIG = {
   groqModel: 'openai/gpt-oss-120b',
   geminiKey: '',
   geminiModel: 'gemini-3.8-flash',
-  provider: '',        // '' = Groq if it has a key, otherwise Gemini
+  claudeKey: '',
+  claudeModel: 'claude-opus-5-5',
+  provider: '',        // '' = first provider that has a key, free ones first
   relay: ''            // '' = call the providers directly from the browser
 };

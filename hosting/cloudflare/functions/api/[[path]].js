@@ -2,8 +2,9 @@
    keys on the server, so no key ever reaches the browser.
 
    Deployed automatically when this file sits at functions/api/[[path]].js
-   in the site folder. Set the secrets GROQ_API_KEY and/or GEMINI_API_KEY
-   in the Pages project (Settings -> Variables and Secrets).
+   in the site folder. Set the secrets GROQ_API_KEY, GEMINI_API_KEY and/or
+   ANTHROPIC_API_KEY in the Pages project (Settings -> Variables and
+   Secrets).
 
    Routes:
      GET  /api/health                              -> which keys are set
@@ -11,6 +12,8 @@
      GET  /api/groq/models
      POST /api/gemini/models/<model>:generateContent -> Google Gemini
      GET  /api/gemini/models
+     POST /api/claude/messages                       -> Anthropic Claude
+     GET  /api/claude/models
 
    Free tier: 100,000 requests a day, far above the providers' own free
    quotas, so this layer costs nothing. */
@@ -32,13 +35,22 @@ const PROVIDERS = {
     env: 'GEMINI_API_KEY', base: 'https://generativelanguage.googleapis.com/v1beta/',
     routes: [{ method: 'POST', test: p => /^models\/[\w.-]+:generateContent$/.test(p) }, { method: 'GET', test: p => p === 'models' }],
     headers: key => ({ 'x-goog-api-key': key })
+  },
+  claude: {
+    env: 'ANTHROPIC_API_KEY', base: 'https://api.anthropic.com/v1/',
+    routes: [{ method: 'POST', test: p => p === 'messages' }, { method: 'GET', test: p => p === 'models' }],
+    headers: key => ({
+      'x-api-key': key,
+      'anthropic-version': '2023-06-01',
+      'anthropic-beta': 'server-side-fallback-2026-07-01'
+    })
   }
 };
 
 export async function onRequest({ request, env, params }) {
   const parts = params.path || [];
   if (parts.join('/') === 'health') {
-    return json({ ok: true, relay: 'ai', keys: { groq: !!env.GROQ_API_KEY, gemini: !!env.GEMINI_API_KEY } });
+    return json({ ok: true, relay: 'ai', keys: { groq: !!env.GROQ_API_KEY, gemini: !!env.GEMINI_API_KEY, claude: !!env.ANTHROPIC_API_KEY } });
   }
   const spec = PROVIDERS[parts[0]];
   const path = parts.slice(1).join('/');
@@ -68,6 +80,10 @@ export async function onRequest({ request, env, params }) {
   });
   return new Response(upstream.body, {
     status: upstream.status,
-    headers: { 'content-type': 'application/json', 'cache-control': 'no-store' }
+    headers: {
+      // Keep the upstream type: Claude answers with a server-sent-event stream.
+      'content-type': upstream.headers.get('content-type') || 'application/json',
+      'cache-control': 'no-store'
+    }
   });
 }

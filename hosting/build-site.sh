@@ -10,6 +10,7 @@ set -euo pipefail
 target="${1:-cloudflare}"
 groq_model="${GROQ_MODEL:-openai/gpt-oss-120b}"
 gemini_model="${GEMINI_MODEL:-gemini-3.8-flash}"
+claude_model="${CLAUDE_MODEL:-claude-opus-5-5}"
 case "$target" in cloudflare|netlify|github) ;; *) echo "unknown target: $target" >&2; exit 1 ;; esac
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -22,8 +23,8 @@ for d in css js vendor icons; do cp -r "$root/$d" "$out/$d"; done
 
 # Point the app at the relay on the same site (none for GitHub Pages).
 relay="/api"; [ "$target" = "github" ] && relay=""
-printf "window.APP_CONFIG = { groqKey: '', groqModel: '%s', geminiKey: '', geminiModel: '%s', provider: '', relay: '%s' };\n" \
-  "$groq_model" "$gemini_model" "$relay" > "$out/js/config.js"
+printf "window.APP_CONFIG = { groqKey: '', groqModel: '%s', geminiKey: '', geminiModel: '%s', claudeKey: '', claudeModel: '%s', provider: '', relay: '%s' };\n" \
+  "$groq_model" "$gemini_model" "$claude_model" "$relay" > "$out/js/config.js"
 
 # Platform files (relay function, headers).
 if [ -d "$root/hosting/$target" ]; then cp -r "$root/hosting/$target/." "$out/"; fi

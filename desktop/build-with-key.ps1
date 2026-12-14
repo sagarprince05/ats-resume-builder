@@ -14,21 +14,32 @@ function Read-Secret($prompt) {
 Write-Host ""
 Write-Host "  ATS Resume Builder - build with your AI keys" -ForegroundColor Cyan
 Write-Host "  ---------------------------------------------"
-Write-Host "  Both providers are free. Give one key or both (Enter to skip one)."
-Write-Host "    Groq   -> console.groq.com -> API Keys        (about 1,000 requests a day)"
-Write-Host "    Gemini -> aistudio.google.com -> Get API key   (backup when Groq is busy)"
+Write-Host "  Give any one key, or several (press Enter to skip one)."
+Write-Host "    Groq   -> console.groq.com -> API Keys        (free, about 1,000 requests a day)"
+Write-Host "    Gemini -> aistudio.google.com -> Get API key   (free, backup when Groq is busy)"
+Write-Host "    Claude -> console.anthropic.com -> API keys    (PAID, roughly 1-10 cents a rewrite)"
 Write-Host "  Nothing you type here is saved anywhere except inside the .exe."
 Write-Host ""
 $groq   = Read-Secret "  Groq API key   (Enter to skip)"
 $gemini = Read-Secret "  Gemini API key (Enter to skip)"
+$claude = Read-Secret "  Claude API key (Enter to skip)"
 
-if ($groq -eq "" -and $gemini -eq "") { Write-Host "  No key entered. Nothing built."; exit 1 }
-foreach ($k in @($groq, $gemini)) { if ($k -ne "" -and $k.Length -lt 20) { Write-Host "  One of those does not look like a full key. Nothing built."; exit 1 } }
+if ($groq -eq "" -and $gemini -eq "" -and $claude -eq "") { Write-Host "  No key entered. Nothing built."; exit 1 }
+foreach ($k in @($groq, $gemini, $claude)) { if ($k -ne "" -and $k.Length -lt 20) { Write-Host "  One of those does not look like a full key. Nothing built."; exit 1 } }
+
+# Claude costs money per rewrite, so only make it primary on purpose.
+$provider = ""
+if ($claude -ne "" -and ($groq -ne "" -or $gemini -ne "")) {
+  Write-Host ""
+  Write-Host "  You gave a paid Claude key alongside a free one."
+  $ans = Read-Host "  Use Claude for every rewrite? Free keys are used otherwise (y/N)"
+  if ($ans -match '^[Yy]') { $provider = "claude" }
+}
 
 Write-Host ""
 Write-Host "  Building... this takes about a minute." -ForegroundColor Yellow
-& powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot "build.ps1") -GroqKey $groq -GeminiKey $gemini | Out-Null
-$groq = $null; $gemini = $null
+& powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot "build.ps1") -GroqKey $groq -GeminiKey $gemini -ClaudeKey $claude -Provider $provider | Out-Null
+$groq = $null; $gemini = $null; $claude = $null
 if ($LASTEXITCODE -ne 0) { Write-Host "  Build failed. See the messages above." -ForegroundColor Red; exit 1 }
 
 Copy-Item (Join-Path $root "dist\ATS Resume Builder Setup.exe") $desktop -Force

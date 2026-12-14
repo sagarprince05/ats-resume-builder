@@ -7,7 +7,8 @@
 #
 # cloudflare / netlify: the folder contains the app plus a small relay
 # function. The keys are NOT in the folder: you add them once on the
-# hosting dashboard as the GROQ_API_KEY and/or GEMINI_API_KEY secrets and
+# hosting dashboard as the GROQ_API_KEY, GEMINI_API_KEY and/or
+# ANTHROPIC_API_KEY secrets and
 # the relay attaches them on the server. Visitors never see a key and
 # never need one of their own.
 #
@@ -18,7 +19,8 @@
 param(
   [ValidateSet("cloudflare", "netlify", "github")] [string]$Target = "cloudflare",
   [string]$GroqModel = "openai/gpt-oss-120b",
-  [string]$GeminiModel = "gemini-3.8-flash"
+  [string]$GeminiModel = "gemini-3.8-flash",
+  [string]$ClaudeModel = "claude-opus-5-5"
 )
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
@@ -34,7 +36,7 @@ foreach ($d in @("css", "js", "vendor", "icons")) { Copy-Item -Recurse (Join-Pat
 
 # Point the app at the relay on the same site (none for GitHub Pages).
 $relay = if ($Target -eq "github") { "" } else { "/api" }
-$cfg = "window.APP_CONFIG = { groqKey: '', groqModel: '$GroqModel', geminiKey: '', geminiModel: '$GeminiModel', provider: '', relay: '$relay' };`r`n"
+$cfg = "window.APP_CONFIG = { groqKey: '', groqModel: '$GroqModel', geminiKey: '', geminiModel: '$GeminiModel', claudeKey: '', claudeModel: '$ClaudeModel', provider: '', relay: '$relay' };`r`n"
 [IO.File]::WriteAllText((Join-Path (Join-Path $out "js") "config.js"), $cfg, (New-Object Text.UTF8Encoding $false))
 
 # Platform files (relay function, headers).
@@ -56,11 +58,11 @@ switch ($Target) {
   "cloudflare" {
     Write-Host "Cloudflare Pages: push this folder to a GitHub repo and connect it in"
     Write-Host "Workers & Pages -> Create -> Pages (no build command, output directory '/')."
-    Write-Host "Then Settings -> Variables and Secrets -> add secrets GROQ_API_KEY and/or GEMINI_API_KEY and redeploy."
+    Write-Host "Then Settings -> Variables and Secrets -> add secrets GROQ_API_KEY, GEMINI_API_KEY and/or ANTHROPIC_API_KEY and redeploy."
   }
   "netlify" {
     Write-Host "Netlify: drag the folder onto app.netlify.com/drop (or Sites -> Add new site -> Deploy manually)."
-    Write-Host "Then Site configuration -> Environment variables -> add GROQ_API_KEY and/or GEMINI_API_KEY, and Deploys -> Trigger deploy."
+    Write-Host "Then Site configuration -> Environment variables -> add GROQ_API_KEY, GEMINI_API_KEY and/or ANTHROPIC_API_KEY, and Deploys -> Trigger deploy."
   }
   "github" {
     Write-Host "GitHub Pages: the workflow in .github/workflows/build.yml publishes this folder"

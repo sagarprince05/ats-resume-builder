@@ -47,10 +47,10 @@ Requires Python 3 (PyInstaller is installed automatically):
 powershell -ExecutionPolicy Bypass -File desktop\build.ps1
 ```
 
-This produces `dist\ATS Resume Builder Setup.exe` (a one-file installer to send to others) and `dist\ATS Resume Builder.exe` (portable). To bake your API keys into the build so the finished app never shows any key settings, double-click `Build with my key.bat` on the Desktop (it asks for a Groq key and a Gemini key; either one is enough) or run:
+This produces `dist\ATS Resume Builder Setup.exe` (a one-file installer to send to others) and `dist\ATS Resume Builder.exe` (portable). To bake your API keys into the build so the finished app never shows any key settings, double-click `Build with my key.bat` on the Desktop (it asks for a Groq, Gemini and Claude key; any one is enough) or run:
 
 ```bash
-powershell -ExecutionPolicy Bypass -File desktop\build.ps1 -GroqKey "gsk_..." -GeminiKey "AQ...."
+powershell -ExecutionPolicy Bypass -File desktop\build.ps1 -GroqKey "gsk_..." -GeminiKey "AQ...." -ClaudeKey "sk-ant-..."
 ```
 
 Anyone holding the exe can extract a baked-in key, so only bake keys you are willing to revoke. The exe starts a tiny local server and opens the app in Microsoft Edge or Chrome in app mode, so printing to PDF and downloads use the normal browser dialogs. The exe is not code-signed, so SmartScreen may ask for confirmation on first run.
@@ -69,20 +69,21 @@ Everything else — editing sections by hand, templates, fonts, section order, t
 
 **AI layer (optional, recommended).** Open the ⋯ menu → AI settings and paste your own API key. Two free providers are supported:
 
-| Provider | Key from | Free allowance |
+| Provider | Key from | Cost |
 |---|---|---|
-| Groq (used first) | console.groq.com → API Keys | About 1,000 requests a day, no card. GPT-OSS 120B, Llama 3.3 70B. Very fast. |
-| Google Gemini (backup) | aistudio.google.com → Get API key | Lower daily limits, no card. Gemini Flash. |
+| Groq (used first) | console.groq.com → API Keys | Free: about 1,000 requests a day, no card. GPT-OSS 120B, Llama 3.3 70B. Very fast. |
+| Google Gemini (backup) | aistudio.google.com → Get API key | Free: lower daily limits, no card. Gemini Flash. |
+| Anthropic Claude | console.anthropic.com → API keys | Paid, no free tier: roughly 1-10 US cents per rewrite. Best rewriting quality. |
 
-Either key alone works. With both, the selected provider is used first and the other takes over automatically whenever it is busy on every model, so a rewrite almost never fails outright. The model dropdown is filled from your own account as soon as a key is present, so it can never offer a model you cannot use; if a saved model has since been retired the app switches to the best available one and says so. With a key set:
+Any one key works. Groq and Gemini are free and cover for each other: when one is busy on every model the request goes to the other. Claude is paid, so it runs only while it is the selected provider (or holds the only key) and is never used as an automatic fallback. The model dropdown is filled from your own account as soon as a key is present, so it can never offer a model you cannot use; if a saved model has since been retired the app switches to the best available one and says so. With a key set:
 - uploaded resumes are read by the model and mapped into the fields far more accurately than pattern matching;
 - every job-description change triggers a real rewrite: the summary is rewritten to mirror the posting, bullets are rephrased with the posting's terminology and strong verbs, skills are reordered and phrased the way the posting phrases them, and the headline is adjusted when it honestly fits.
 
 Guardrails are built into the prompt and enforced with a strict output schema: no new employers, titles, dates, degrees, certifications, tools or numbers can be introduced, positions cannot be added, merged or reordered, and every change is listed. The rewrite always starts from the pre-optimisation version of your resume, so switching postings never compounds edits; loading or uploading a different resume resets that baseline. Keys are stored only on your device and sent only to the provider they belong to. If a call fails (bad key, rate limit, safety block, truncated reply) the tool says why, offers Retry, and falls back to the built-in rule-based reordering so your resume is never left damaged. Without a key it uses that rule-based reordering only.
 
-If the chosen model is busy or rate-limited, the app retries briefly and then moves down the provider's list (Groq: GPT-OSS 120B → Llama 3.3 70B → GPT-OSS 20B → Llama 3.1 8B; Gemini: 3.8 Flash → 3.7 Flash → 3.5 Flash Lite → …). If every model of that provider is busy and the other provider has a key, the request goes there. Each switch is noted in the change list.
+If the chosen model is busy or rate-limited, the app retries briefly and then moves down the provider's list (Groq: GPT-OSS 120B → Llama 3.3 70B → GPT-OSS 20B → Llama 3.1 8B; Gemini: 3.8 Flash → 3.7 Flash → 3.5 Flash Lite → …). If every model of that provider is busy and another **free** provider has a key, the request goes there; a paid Claude key is never spent this way. Each switch is noted in the change list.
 
-Groq is called through its OpenAI-compatible chat endpoint with a strict JSON schema, falling back to plain JSON mode for models that do not support schemas. Gemini is called through `generateContent` with a response schema.
+Groq is called through its OpenAI-compatible chat endpoint with a strict JSON schema, falling back to plain JSON mode for models that do not support schemas. Gemini is called through `generateContent` with a response schema. Claude is called through the Messages API with structured outputs, adaptive thinking and streaming, so a long rewrite cannot time out.
 
 A sample resume to try the upload with is in `samples/`.
 

@@ -55,17 +55,69 @@
   const errorReply = (status, message) => new W.Response(JSON.stringify({ error: { message } }), { status, headers: { 'content-type': 'application/json' } });
   const blank = () => ({ personal: { fullName: '', title: '', email: '', phone: '', location: '', linkedin: '', website: '', github: '' }, summary: '', experience: [], education: [], skills: [], projects: [], certifications: [], awards: [], languages: [], custom: [], sectionOrder: ['summary', 'experience', 'skills', 'education'] });
   const geminiReply = (model, obj) => new W.Response(JSON.stringify({ modelVersion: model, candidates: [{ finishReason: 'STOP', content: { parts: [{ text: JSON.stringify(obj) }] } }], usageMetadata: { promptTokenCount: 90, candidatesTokenCount: 30 } }), { status: 200, headers: { 'content-type': 'application/json' } });
+  /* Claude answers with a server-sent-event stream. */
+  const claudeStream = (model, obj) => {
+    const frames = [
+      { type: 'message_start', message: { model, usage: { input_tokens: 80 } } },
+      { type: 'content_block_start', content_block: { type: 'thinking' } },
+      { type: 'content_block_delta', delta: { type: 'thinking_delta', thinking: 'reasoning that must not leak' } },
+      { type: 'content_block_stop' },
+      { type: 'content_block_start', content_block: { type: 'text' } },
+      { type: 'content_block_delta', delta: { type: 'text_delta', text: JSON.stringify(obj).slice(0, 20) } },
+      { type: 'content_block_delta', delta: { type: 'text_delta', text: JSON.stringify(obj).slice(20) } },
+      { type: 'content_block_stop' },
+      { type: 'message_delta', delta: { stop_reason: 'end_turn' }, usage: { output_tokens: 25 } },
+      { type: 'message_stop' }
+    ];
+    // Split across chunks that do not align with frame boundaries, so the
+    // reader's buffering is exercised.
+    const text = frames.map(f => `event: ${f.type}\ndata: ${JSON.stringify(f)}\n\n`).join('');
+    const body = new W.ReadableStream({
+      start(c) {
+        const enc = new TextEncoder();
+        for (let i = 0; i < text.length; i += 37) c.enqueue(enc.encode(text.slice(i, i + 37)));
+        c.close();
+      }
+    });
+    return new W.Response(body, { status: 200, headers: { 'content-type': 'text/event-stream' } });
+  };
+  const claudeRefusal = model => {
+    const frames = [
+      { type: 'message_start', message: { model, usage: { input_tokens: 10 } } },
+      { type: 'message_delta', delta: { stop_reason: 'refusal' }, usage: { output_tokens: 1 } }
+    ];
+    const text = frames.map(f => `data: ${JSON.stringify(f)}\n\n`).join('');
+    return new W.Response(text, { status: 200, headers: { 'content-type': 'text/event-stream' } });
+  };
   function installFakeGroq() {
     const realFetch = W.fetch.bind(W);
     W.fetch = async (url, init) => {
       const u = String(url);
       const isGroq = u.includes('api.groq.com') || u.includes('/api/groq');
       const isGemini = u.includes('generativelanguage.googleapis.com') || u.includes('/api/gemini');
+      const isClaude = u.includes('api.anthropic.com') || u.includes('/api/claude');
+      if (isClaude) {
+        const h = (init && init.headers) || {};
+        const rec = { url: u, provider: 'claude', auth: h['x-api-key'] || null, method: (init && init.method) || 'GET', version: h['anthropic-version'] || null, browserOptIn: h['anthropic-dangerous-direct-browser-access'] || null };
+        calls.push(rec);
+        if (/\/models(\?|$)/.test(u)) return new W.Response(JSON.stringify({ data: [{ id: 'claude-opus-5-5', display_name: 'Claude Opus 5.5' }, { id: 'claude-haiku-5-5', display_name: 'Claude Haiku 5.5' }, { id: 'claude-3-opus-20240229', display_name: 'Claude 3 Opus' }] }), { status: 200, headers: { 'content-type': 'application/json' } });
+        const b = JSON.parse(init.body);
+        rec.model = b.model; rec.stream = !!b.stream; rec.schema = !!(b.output_config && b.output_config.format); rec.effort = b.output_config && b.output_config.effort; rec.fallbacks = b.fallbacks; rec.thinking = b.thinking && b.thinking.type;
+        if (opts.mode === 'claude-refusal') return claudeRefusal(b.model);
+        if (opts.mode === 'claude-nocredit') return errorReply(400, 'Your credit balance is too low to access the Anthropic API.');
+        if (opts.mode === 'busy' || opts.mode === 'claude-busy') return errorReply(529, 'Overloaded');
+        const user = b.messages[0].content;
+        if (user.includes('<job_description>')) {
+          const rj = JSON.parse(user.split('<resume_json>')[1].split('</resume_json>')[0]);
+          return claudeStream(b.model, Object.assign(blank(), rj, { summary: 'CLAUDE summary for ' + rj.personal.fullName + '.', changes: [{ section: 'Summary', description: 'Rewritten by Claude' }], headlineSuggestion: '', coaching: [] }));
+        }
+        return claudeStream(b.model, { ok: true });
+      }
       if (!isGroq && !isGemini && !u.includes('/api/health')) return realFetch(url, init);
       const headers = (init && init.headers) || {};
       const rec = { url: u, provider: isGemini ? 'gemini' : 'groq', auth: headers.authorization || headers.Authorization || headers['x-goog-api-key'] || null, method: (init && init.method) || 'GET' };
       calls.push(rec);
-      if (u.endsWith('/health')) return new W.Response(JSON.stringify({ ok: true, relay: 'ai', keys: { groq: true, gemini: true } }), { status: 200, headers: { 'content-type': 'application/json' } });
+      if (u.endsWith('/health')) return new W.Response(JSON.stringify({ ok: true, relay: 'ai', keys: { groq: true, gemini: true, claude: true } }), { status: 200, headers: { 'content-type': 'application/json' } });
       if (isGemini && /\/models(\?|$)/.test(u)) return new W.Response(JSON.stringify({ models: [{ name: 'models/gemini-3.8-flash', displayName: 'Gemini 3.8 Flash', supportedGenerationMethods: ['generateContent'] }, { name: 'models/gemini-3.5-flash-lite', displayName: 'Gemini 3.5 Flash Lite', supportedGenerationMethods: ['generateContent'] }, { name: 'models/embedding-001', supportedGenerationMethods: ['embedContent'] }] }), { status: 200, headers: { 'content-type': 'application/json' } });
       if (u.endsWith('/models')) return new W.Response(JSON.stringify({ data: [{ id: 'openai/gpt-oss-120b' }, { id: 'llama-3.3-70b-versatile' }, { id: 'whisper-large-v3' }] }), { status: 200, headers: { 'content-type': 'application/json' } });
       const body = JSON.parse(init.body);
@@ -155,7 +207,7 @@
       [...D.querySelectorAll('button')].find(b => /AI settings/i.test(b.textContent)).click();
       const m = await waitFor(() => D.querySelector('.modal'));
       const tabs = [...m.querySelectorAll('#aiProv [data-prov]')].map(b => b.dataset.prov);
-      eq(tabs.join(','), 'groq,gemini', 'provider tabs');
+      eq(tabs.join(','), 'groq,gemini,claude', 'provider tabs');
       const key = m.querySelector('#aiKey'); key.value = 'gsk_test_key_1234567890'; key.dispatchEvent(new W.Event('change', { bubbles: true }));
       await sleep(400);
       m.querySelector('#aiTest').click();
@@ -294,6 +346,60 @@
       assert(res.keywords.matched.some(k => /aws|kubernetes|typescript/i.test(k)), 'expected AWS/Kubernetes/TypeScript to match: ' + res.keywords.matched.join(','));
     });
 
+    await test('Claude transport: streamed, schema-constrained, thinking text never leaks', async () => {
+      calls.length = 0;
+      const ok = await W.AI.test('claude', 'sk-ant-test-key-1234567890', 'claude-opus-5-5');
+      eq(ok, true);
+      const c = calls.find(x => x.provider === 'claude' && x.method === 'POST');
+      assert(c, 'no Claude call made');
+      assert(/api\.anthropic\.com\/v1\/messages$/.test(c.url), 'url: ' + c.url);
+      eq(c.auth, 'sk-ant-test-key-1234567890', 'x-api-key header');
+      eq(c.version, '2023-06-01', 'anthropic-version header');
+      eq(c.browserOptIn, 'true', 'browser access header required for calls from a page');
+      eq(c.stream, true, 'must stream so long answers cannot time out');
+      eq(c.schema, true, 'structured output schema');
+      eq(c.thinking, 'adaptive');
+      eq(c.fallbacks, 'default', 'server-side refusal fallback');
+      eq(W.AI.load().claude.key, '', 'test must not persist the key until Save');
+    });
+
+    await test('Claude model list drops retired families and ranks the current ones', async () => {
+      const list = await W.AI.listModels('claude', 'sk-ant-test-key-1234567890');
+      eq(list.map(m => m.id).join(','), 'claude-opus-5-5,claude-haiku-5-5', 'retired Claude 3 must be dropped');
+      eq(W.AI.pickBest('claude', list), 'claude-opus-5-5');
+    });
+
+    await test('Claude rewrites when chosen, and reports a refusal and an empty balance clearly', async () => {
+      const cfg = W.AI.load(); cfg.claude.key = 'sk-ant-test-key-1234567890'; cfg.provider = 'claude'; W.AI.save(cfg);
+      eq(W.AI.active().provider, 'claude');
+      calls.length = 0;
+      const res = await W.AI.tailorResume(W.RB.sampleState(), JD);
+      eq(res.providerName, 'Anthropic Claude');
+      assert(res.state.summary.startsWith('CLAUDE summary'), 'Claude answer not applied');
+      assert(!JSON.stringify(res.state).includes('must not leak'), 'thinking text leaked into the resume');
+      let msg = '';
+      opts.mode = 'claude-refusal';
+      try { await W.AI.tailorResume(W.RB.sampleState(), JD); } catch (e) { msg = e.message; }
+      assert(/declined/i.test(msg), 'refusal message: ' + msg);
+      opts.mode = 'claude-nocredit'; msg = '';
+      try { await W.AI.tailorResume(W.RB.sampleState(), JD); } catch (e) { msg = e.message; }
+      opts.mode = 'ok';
+      assert(/out of credit/i.test(msg), 'credit message: ' + msg);
+    });
+
+    await test('a paid Claude key is never spent as a silent fallback', async () => {
+      // Groq primary, Claude also keyed: Groq busy must NOT reach Claude.
+      const cfg = W.AI.load(); cfg.provider = 'groq'; cfg.claude.key = 'sk-ant-test-key-1234567890'; cfg.gemini.key = ''; W.AI.save(cfg);
+      eq(W.AI.alternates().map(a => a.provider).join(','), 'claude', 'Claude is a configured alternate');
+      calls.length = 0; opts.mode = 'groq-busy';
+      let msg = '';
+      try { await W.AI.tailorResume(W.RB.sampleState(), JD); } catch (e) { msg = e.message; }
+      opts.mode = 'ok';
+      assert(/busy/i.test(msg), 'should have failed with a busy error, got: ' + msg);
+      eq(calls.filter(c => c.provider === 'claude').length, 0, 'Claude must not be billed as an automatic fallback');
+      const c2 = W.AI.load(); c2.claude.key = ''; W.AI.save(c2);
+    });
+
     await test('relay mode: no key in the browser, calls go to /api/<provider>, settings hidden', async () => {
       await loadApp(); clearStorage();
       installFakeGroq(); calls.length = 0;
@@ -324,19 +430,22 @@
     await test('Cloudflare relay function: routing, key injection, guards', async () => {
       const mod = await import('/hosting/cloudflare/functions/api/' + encodeURIComponent('[[path]].js') + '?t=' + Date.now());
       const seen = []; const realFetch = window.fetch;
-      window.fetch = async (url, init) => { seen.push({ url: String(url), auth: init.headers.authorization || init.headers['x-goog-api-key'] }); return new Response('{"choices":[]}', { status: 200, headers: { 'content-type': 'application/json' } }); };
-      const ENV = { GROQ_API_KEY: 'gsk_server', GEMINI_API_KEY: 'AQ.server' };
+      window.fetch = async (url, init) => { seen.push({ url: String(url), auth: init.headers.authorization || init.headers['x-goog-api-key'] || init.headers['x-api-key'] }); return new Response('{"choices":[]}', { status: 200, headers: { 'content-type': 'application/json' } }); };
+      const ENV = { GROQ_API_KEY: 'gsk_server', GEMINI_API_KEY: 'AQ.server', ANTHROPIC_API_KEY: 'sk-ant-server' };
       const call = async (path, o = {}, env = ENV) => { const r = await mod.onRequest({ request: new Request('https://x.pages.dev/api/' + path, Object.assign({ method: 'GET' }, o)), env, params: { path: path.split('?')[0].split('/') } }); return { status: r.status, body: await r.json() }; };
       try {
-        const h = await call('health'); eq(h.status, 200); eq(h.body.ok, true); eq(h.body.keys.groq, true); eq(h.body.keys.gemini, true);
+        const h = await call('health'); eq(h.status, 200); eq(h.body.ok, true); eq(h.body.keys.groq, true); eq(h.body.keys.gemini, true); eq(h.body.keys.claude, true);
         eq((await call('health', {}, { GROQ_API_KEY: 'x' })).body.keys.gemini, false);
         eq((await call('groq/chat/completions', { method: 'POST', body: '{}' })).status, 200);
         eq(seen[0].auth, 'Bearer gsk_server', 'Groq key must be added server-side'); eq(seen[0].url, 'https://api.groq.com/openai/v1/chat/completions');
         eq((await call('gemini/models/gemini-3.8-flash:generateContent', { method: 'POST', body: '{}' })).status, 200);
         eq(seen[1].auth, 'AQ.server', 'Gemini key must be added server-side'); eq(seen[1].url, 'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent');
+        eq((await call('claude/messages', { method: 'POST', body: '{}' })).status, 200);
+        eq(seen[2].auth, 'sk-ant-server', 'Claude key must be added server-side'); eq(seen[2].url, 'https://api.anthropic.com/v1/messages');
         eq((await call('groq/models')).status, 200);
         eq((await call('gemini/models?pageSize=200')).status, 200);
-        assert(seen[3].url.endsWith('/v1beta/models?pageSize=200'), 'query string should pass through: ' + seen[3].url);
+        assert(seen[4].url.endsWith('/v1beta/models?pageSize=200'), 'query string should pass through: ' + seen[4].url);
+        eq((await call('claude/complete', { method: 'POST', body: '{}' })).status, 404);
         eq((await call('groq/embeddings')).status, 404);
         eq((await call('gemini/models/evil:streamGenerateContent', { method: 'POST', body: '{}' })).status, 404);
         eq((await call('openai/chat/completions', { method: 'POST', body: '{}' })).status, 404);
@@ -347,10 +456,10 @@
     });
 
     await test('Netlify relay function: routing, key injection, guards', async () => {
-      globalThis.process = { env: { GROQ_API_KEY: 'gsk_server', GEMINI_API_KEY: 'AQ.server' } };
+      globalThis.process = { env: { GROQ_API_KEY: 'gsk_server', GEMINI_API_KEY: 'AQ.server', ANTHROPIC_API_KEY: 'sk-ant-server' } };
       const mod = await import('/hosting/netlify/netlify/functions/relay.mjs?t=' + Date.now());
       const seen = []; const realFetch = window.fetch;
-      window.fetch = async (url, init) => { seen.push({ url: String(url), auth: init.headers.authorization || init.headers['x-goog-api-key'] }); return new Response('{"choices":[]}', { status: 200, headers: { 'content-type': 'application/json' } }); };
+      window.fetch = async (url, init) => { seen.push({ url: String(url), auth: init.headers.authorization || init.headers['x-goog-api-key'] || init.headers['x-api-key'] }); return new Response('{"choices":[]}', { status: 200, headers: { 'content-type': 'application/json' } }); };
       const call = async (path, o = {}) => { const r = await mod.default(new Request('https://x.netlify.app/api/' + path, Object.assign({ method: 'GET' }, o))); return { status: r.status, body: await r.json() }; };
       try {
         const h = await call('health'); eq(h.status, 200); eq(h.body.ok, true); eq(h.body.keys.gemini, true);
@@ -358,6 +467,8 @@
         eq(seen[0].auth, 'Bearer gsk_server'); eq(seen[0].url, 'https://api.groq.com/openai/v1/chat/completions');
         eq((await call('gemini/models/gemini-3.8-flash:generateContent', { method: 'POST', body: '{}' })).status, 200);
         eq(seen[1].auth, 'AQ.server'); eq(seen[1].url, 'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent');
+        eq((await call('claude/messages', { method: 'POST', body: '{}' })).status, 200);
+        eq(seen[2].auth, 'sk-ant-server'); eq(seen[2].url, 'https://api.anthropic.com/v1/messages');
         eq((await call('groq/embeddings')).status, 404);
         eq((await call('groq/chat/completions')).status, 405);
         globalThis.process = { env: {} };

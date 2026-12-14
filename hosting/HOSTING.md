@@ -1,7 +1,7 @@
 # Hosting the ATS Resume Builder for free
 
 The app is a static website plus one tiny "relay" function that adds your
-Groq and/or Gemini keys on the server. Visitors open a link, upload a CV, paste a posting
+Groq, Gemini and/or Claude keys on the server. Visitors open a link, upload a CV, paste a posting
 and download the PDF. They never see or need an API key. Both platforms
 below are free with no card, and Groq itself is free, so the running cost
 is zero.
@@ -21,7 +21,7 @@ hosts sit far above those numbers.
 
 | Route | Key visible to visitors? | Who pays quota |
 |---|---|---|
-| Cloudflare Pages or Netlify (relay) | No. The key stays in the host's secret store; the app shows no key settings at all. | You (shared free quota) |
+| Cloudflare Pages or Netlify (relay) | No. The key stays in the host's secret store; the app shows no key settings at all. | You (shared free quota; a Claude key is billed per rewrite) |
 | GitHub Pages | The app asks each visitor for their own free key. | Each visitor |
 | Desktop exe built with "Build with my key.bat" | No. The key is inside the exe; no settings shown. | You |
 
@@ -43,7 +43,8 @@ or `-Target cloudflare`. This creates `build\site-netlify` (or
    The site is live in about a minute at a random `*.netlify.app` address.
 3. In the site: **Site configuration → Environment variables → Add a variable**.
    Key `GROQ_API_KEY`, value = your Groq key (from console.groq.com → API Keys). Save.
-   Optionally add `GEMINI_API_KEY` too (from aistudio.google.com → Get API key) as the backup.
+   Optionally add `GEMINI_API_KEY` too (from aistudio.google.com → Get API key) as the backup,
+   and `ANTHROPIC_API_KEY` for paid Claude (billed per rewrite, so add it only on purpose).
 4. **Deploys → Trigger deploy → Deploy site**, so the function picks up the key.
 5. Optional: **Site configuration → Site details → Change site name** for a nicer address.
 
@@ -66,7 +67,8 @@ keys live only in Cloudflare's secret store.
    Click **Save and Deploy**. The first deploy takes about a minute.
 4. In the Pages project: **Settings → Variables and Secrets → Add**.
    Type **Secret**, name `GROQ_API_KEY`, value = your Groq key. Save.
-   Add a second secret `GEMINI_API_KEY` for the backup provider if you have one.
+   Add a second secret `GEMINI_API_KEY` for the backup provider if you have one, and
+   `ANTHROPIC_API_KEY` for paid Claude (billed per rewrite, so add it only on purpose).
 5. **Deployments → (latest) → Retry deployment**, so the secrets are applied.
 6. Open the `*.pages.dev` address. There must be no key card and no AI settings
    entry; `/api/health` must show `"keys":{"groq":true,...}`.
@@ -102,13 +104,14 @@ run → Artifacts).
 Open the site address. There should be no "Add a Groq API key" card and no
 AI settings entry in the menu. Upload a CV, paste a posting: the rewrite
 runs through the relay. `https://your-site/api/health` should show
-`{"ok":true,"relay":"ai","keys":{"groq":true,"gemini":false}}` (or both
-true). If a key shows false, the variable was not saved or the site was not
+`{"ok":true,"relay":"ai","keys":{"groq":true,"gemini":false,"claude":false}}`.
+If a key shows false, the variable was not saved or the site was not
 redeployed after adding it.
 
 ## Notes
 
-- **Quota.** Everyone who uses the site shares your Groq and Gemini quotas. The relay
+- **Quota.** Everyone who uses the site shares your Groq and Gemini quotas, and
+  anything you add a Claude key for is billed to you per rewrite. The relay
   only accepts calls from the site's own pages, so other websites cannot
   spend it, and it caps request size. If you want a hard daily cap per
   visitor, that can be added with Cloudflare's free rate-limit rules.

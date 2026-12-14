@@ -161,7 +161,7 @@
     if (a.key) {
       return `<div class="ai-card on"><div class="ai-icon">${icon('sparkles')}</div><div class="ai-text"><b>AI rewriting is on · ${esc(a.spec.name)} ${esc(a.model)}</b><small>Uploaded resumes are read by AI and the resume is rewritten for each job description. Nothing is invented; every change is listed.</small></div><button type="button" class="btn btn-sm" data-action="ai-settings">Change</button></div>`;
     }
-    return `<div class="ai-card"><div class="ai-icon">${icon('sparkles')}</div><div class="ai-text"><b>Turn on AI rewriting</b><small>Add a free Groq or Google Gemini API key and the resume will be properly rewritten for each job description, not just reordered. With both keys, Gemini takes over whenever Groq is busy.</small></div><button type="button" class="btn btn-primary btn-sm" data-action="ai-settings">Set up</button></div>`;
+    return `<div class="ai-card"><div class="ai-icon">${icon('sparkles')}</div><div class="ai-text"><b>Turn on AI rewriting</b><small>Add a free Groq or Google Gemini API key and the resume will be properly rewritten for each job description, not just reordered. With both keys, Gemini takes over whenever Groq is busy. A paid Anthropic Claude key can be used instead.</small></div><button type="button" class="btn btn-primary btn-sm" data-action="ai-settings">Set up</button></div>`;
   }
   function refreshAiUi() {
     const a = window.AI.active();
@@ -233,7 +233,7 @@
     modal({
       title: 'AI settings',
       confirmText: 'Save', cancelText: 'Cancel',
-      body: `<p>The AI layer calls the provider you choose with <b>your own API key</b>. Keys are stored only on this device and sent only to that provider. Add both: the selected one is used first and the other takes over when it is busy.</p>
+      body: `<p>The AI layer calls the provider you choose with <b>your own API key</b>. Keys are stored only on this device and sent only to that provider. Groq and Gemini are free and cover for each other when one is busy. Claude is paid, so it is used only while it is the selected provider, never as an automatic fallback.</p>
         <div class="seg" id="aiProv" style="margin:12px 0 4px">${providerTabs()}</div>
         <div id="aiFields">${fields()}</div>
         <label class="check"><input type="checkbox" id="aiParse"${draft.useForParse ? ' checked' : ''}> Also use AI to read uploaded resumes (much more accurate than pattern matching)</label>
