@@ -1,4 +1,9 @@
 * text=auto
+# Shell scripts must keep LF even in a Windows working tree: hosting/
+# build-site.sh runs on the hosts' Linux build machines, and the Vercel
+# CLI uploads the working tree rather than git's normalised blobs, so a
+# CRLF copy fails there with "set: pipefail: invalid option name".
+*.sh text eol=lf
 *.pdf binary
 *.ico binary
 *.png binary

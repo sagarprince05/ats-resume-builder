@@ -1,0 +1,11 @@
+# Keep the CLI upload small. Vercel runs the build itself
+# (bash hosting/build-site.sh vercel), so none of this is needed there.
+build/
+dist/
+tests/
+desktop/
+samples/
+.github/
+Build with my key.bat
+__pycache__/
+*.pyc

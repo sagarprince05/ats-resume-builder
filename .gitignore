@@ -18,3 +18,7 @@ Thumbs.db
 
 # Local convenience launcher with an absolute path to this machine
 Build with my key.bat
+
+# Vercel CLI: project link, and .env.local holds a VERCEL_OIDC_TOKEN.
+.vercel
+.env*
