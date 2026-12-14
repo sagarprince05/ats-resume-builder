@@ -5,13 +5,14 @@
 #
 #   bash hosting/build-site.sh cloudflare   -> build/site-cloudflare
 #   bash hosting/build-site.sh netlify      -> build/site-netlify
+#   bash hosting/build-site.sh vercel       -> build/site-vercel
 #   bash hosting/build-site.sh github       -> build/site-github (no relay)
 set -euo pipefail
 target="${1:-cloudflare}"
 groq_model="${GROQ_MODEL:-openai/gpt-oss-120b}"
 gemini_model="${GEMINI_MODEL:-gemini-3.8-flash}"
 claude_model="${CLAUDE_MODEL:-claude-opus-5-5}"
-case "$target" in cloudflare|netlify|github) ;; *) echo "unknown target: $target" >&2; exit 1 ;; esac
+case "$target" in cloudflare|netlify|github|vercel) ;; *) echo "unknown target: $target" >&2; exit 1 ;; esac
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
 out="$root/build/site-$target"

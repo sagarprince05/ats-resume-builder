@@ -2,16 +2,23 @@
 
 The app is a static website plus one tiny "relay" function that adds your
 Groq, Gemini and/or Claude keys on the server. Visitors open a link, upload a CV, paste a posting
-and download the PDF. They never see or need an API key. Both platforms
-below are free with no card, and Groq itself is free, so the running cost
+and download the PDF. They never see or need an API key. Every platform
+below is free with no card, and Groq itself is free, so the running cost
 is zero.
 
-| | Cloudflare Pages (recommended) | Netlify |
-|---|---|---|
-| Free allowance | Unlimited page views, 100,000 relay calls a day | 100 GB a month, 125,000 relay calls a month |
-| Upload method | Connect a GitHub repo (or the Wrangler CLI) | Drag and drop a folder in the browser |
-| Address you get | `your-name.pages.dev` | `your-name.netlify.app` |
-| Custom domain | Free | Free |
+| | Vercel (recommended) | Cloudflare Pages | Netlify |
+|---|---|---|---|
+| Free allowance | 100 GB and 1,000,000 relay calls a month | Unlimited page views, 100,000 relay calls a day | 100 GB a month, 125,000 relay calls a month |
+| Longest a rewrite may take | 300 s | CPU-time limited | 10 s (26 s background) |
+| Upload method | Connect a GitHub repo | Connect a GitHub repo (or the Wrangler CLI) | Drag and drop a folder in the browser |
+| Address you get | `your-name.vercel.app` | `your-name.pages.dev` | `your-name.netlify.app` |
+| Custom domain | Free | Free | Free |
+| Over the limit | Project pauses; never billed | Calls rejected | Calls rejected |
+
+Vercel is the pick when a Claude key is in play: Claude streams its answer
+and can think for a while, and Vercel allows a function 300 seconds, so a
+slow rewrite still lands. Its free tier is for personal, non-commercial
+projects.
 
 Groq's free key allows roughly 1,000 rewrites a day, which is the real
 ceiling; a Gemini key next to it takes over whenever Groq is busy. Both
@@ -21,7 +28,7 @@ hosts sit far above those numbers.
 
 | Route | Key visible to visitors? | Who pays quota |
 |---|---|---|
-| Cloudflare Pages or Netlify (relay) | No. The key stays in the host's secret store; the app shows no key settings at all. | You (shared free quota; a Claude key is billed per rewrite) |
+| Vercel, Cloudflare Pages or Netlify (relay) | No. The key stays in the host's secret store; the app shows no key settings at all. | You (shared free quota; a Claude key is billed per rewrite) |
 | GitHub Pages | The app asks each visitor for their own free key. | Each visitor |
 | Desktop exe built with "Build with my key.bat" | No. The key is inside the exe; no settings shown. | You |
 
@@ -33,10 +40,45 @@ From the project folder:
 powershell -ExecutionPolicy Bypass -File hosting\build-site.ps1 -Target netlify
 ```
 
-or `-Target cloudflare`. This creates `build\site-netlify` (or
-`build\site-cloudflare`) and a `.zip` of it. The folder contains no key.
+or `-Target vercel` / `-Target cloudflare`. This creates
+`build\site-<target>` and a `.zip` of it. The folder contains no key.
 
-## 2a. Netlify (fastest, no git needed)
+Connecting the GitHub repo (sections 2a and 2c) skips this step entirely:
+the host runs the build itself.
+
+## 2a. Vercel connected to the GitHub repo (recommended)
+
+Everything Vercel needs is already in the repository: `vercel.json` at the
+root sets the build, and `api/relay.js` is the key-holding relay. Every
+push to `main` rebuilds and redeploys, and the keys live only in Vercel's
+environment-variable store.
+
+1. Sign up at vercel.com (free, no card) and authorize GitHub.
+2. **Add New → Project → Import** the `ats-resume-builder` repository.
+   Leave every build setting alone: `vercel.json` already sets the framework
+   to none, the build command to `bash hosting/build-site.sh vercel` and the
+   output directory to `build/site-vercel`. Click **Deploy**.
+3. In the project: **Settings → Environment Variables → Add**.
+   Name `GROQ_API_KEY`, value = your Groq key (console.groq.com → API Keys),
+   applied to Production, Preview and Development. Save.
+   Optionally add `GEMINI_API_KEY` (aistudio.google.com → Get API key) as the
+   free backup, and `ANTHROPIC_API_KEY` for paid Claude (billed per rewrite,
+   so add it only on purpose).
+4. **Deployments → (latest) → ⋯ → Redeploy**, so the relay picks up the keys.
+5. Open the `*.vercel.app` address. There must be no key card and no AI
+   settings entry in the menu, and `/api/health` must show
+   `"keys":{"groq":true,...}`.
+
+Optional: **Settings → Domains** attaches your own domain for free.
+
+A note on how the relay is wired, in case you change it: Vercel only finds
+functions in an `api/` folder at the repository root, so `api/relay.js`
+lives there rather than under `hosting/`. `vercel.json` rewrites `/api/*`
+to it and passes the rest of the path as `?path=`; the function reads the
+path from that parameter, falling back to the pathname, so it works either
+way.
+
+## 2b. Netlify (fastest, no git needed)
 
 1. Sign up at netlify.com (free).
 2. Open **app.netlify.com/drop** and drag the `build\site-netlify` folder onto the page.
@@ -51,7 +93,7 @@ or `-Target cloudflare`. This creates `build\site-netlify` (or
 Updating later: run the build script again and drag the new folder onto
 **Deploys** in the same site.
 
-## 2b. Cloudflare Pages connected to the GitHub repo (recommended: keys hidden, updates automatic)
+## 2c. Cloudflare Pages connected to the GitHub repo (keys hidden, updates automatic)
 
 The project repository already contains everything Cloudflare needs. Once
 connected, every push to `main` rebuilds and redeploys the site, and the
@@ -83,7 +125,7 @@ the build command, publish folder and functions folder, so just click
 **Deploy**, then add `GROQ_API_KEY` / `GEMINI_API_KEY` under **Site
 configuration → Environment variables** and trigger a redeploy.
 
-## 2c. GitHub Pages (automatic, but visitors must use their own key)
+## 2d. GitHub Pages (automatic, but visitors must use their own key)
 
 GitHub Pages cannot run the relay, so this route asks each visitor for
 their own free Groq or Gemini key (the app shows the "Add a free AI key"
@@ -113,8 +155,12 @@ redeployed after adding it.
 - **Quota.** Everyone who uses the site shares your Groq and Gemini quotas, and
   anything you add a Claude key for is billed to you per rewrite. The relay
   only accepts calls from the site's own pages, so other websites cannot
-  spend it, and it caps request size. If you want a hard daily cap per
-  visitor, that can be added with Cloudflare's free rate-limit rules.
+  spend it, and it caps request size. There is no per-visitor daily cap
+  yet, so a single determined visitor can still use up a day's quota.
+- **Bill safety.** Vercel's free tier pauses the project when an allowance
+  runs out rather than charging for the overage, so the hosting itself
+  cannot produce a surprise bill. An `ANTHROPIC_API_KEY` is different: that
+  is billed by Anthropic per rewrite, with no cap from the host.
 - **Without the relay** (for example on GitHub Pages, which cannot run
   functions) the same folder still works: the app notices the relay is
   missing and asks each visitor for their own free key instead.

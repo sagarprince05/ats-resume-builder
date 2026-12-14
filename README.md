@@ -22,7 +22,7 @@ There are no build steps and no external dependencies at runtime; the Word expor
 
 `.github/workflows/build.yml` runs on every push and pull request:
 
-1. builds the three website folders (GitHub Pages, Cloudflare Pages, Netlify);
+1. builds the four website folders (GitHub Pages, Vercel, Cloudflare Pages, Netlify);
 2. runs the browser test suite in headless Chromium against the source tree and the built sites (`tests/`): upload → posting → automatic rewrite, replace CV, download menu, relay mode, model fallbacks, error handling, and the relay functions themselves;
 3. builds the Windows app and installer with PyInstaller and smoke tests the exe (it must serve the app on its fixed port with no key baked in);
 4. keeps the site zips and the installer as artifacts, and publishes the GitHub Pages folder from `main` once Pages is set to "GitHub Actions".
@@ -37,7 +37,9 @@ Or open `tests/e2e.html?site=/index.html` from any static server to watch them i
 
 ## Host it online for free
 
-The same app runs as a website, so anyone can use it from a link on their own device. `hosting\build-site.ps1` assembles an upload-ready folder with a tiny relay function that keeps your Groq and Gemini keys on the server; visitors never see or need a key. Cloudflare Pages and Netlify both host it for free. Step-by-step instructions are in [hosting/HOSTING.md](hosting/HOSTING.md).
+The same app runs as a website, so anyone can use it from a link on their own device. A tiny relay function keeps your Groq, Gemini and Claude keys on the server, so visitors never see or need a key.
+
+The quickest route is Vercel: import this repository at vercel.com and the root `vercel.json` builds the site and deploys `api/relay.js` as the relay, with no settings to fill in. Cloudflare Pages and Netlify work the same way, and `hosting\build-site.ps1` assembles an upload-ready folder for a manual deploy. GitHub Pages can serve the app but cannot run the relay, so there each visitor supplies their own free key. Step-by-step instructions for all four are in [hosting/HOSTING.md](hosting/HOSTING.md).
 
 ## Build the Windows app yourself
 

@@ -1,11 +1,12 @@
 # Assembles a ready-to-upload website folder for free hosting.
 #   powershell -ExecutionPolicy Bypass -File hosting\build-site.ps1                    (Cloudflare Pages, default)
 #   powershell -ExecutionPolicy Bypass -File hosting\build-site.ps1 -Target netlify
+#   powershell -ExecutionPolicy Bypass -File hosting\build-site.ps1 -Target vercel
 #   powershell -ExecutionPolicy Bypass -File hosting\build-site.ps1 -Target github     (GitHub Pages: no relay, visitors use their own key)
 #
 # Output: build/site-<target> and build/site-<target>.zip
 #
-# cloudflare / netlify: the folder contains the app plus a small relay
+# cloudflare / netlify / vercel: the folder contains the app plus a small relay
 # function. The keys are NOT in the folder: you add them once on the
 # hosting dashboard as the GROQ_API_KEY, GEMINI_API_KEY and/or
 # ANTHROPIC_API_KEY secrets and
@@ -17,7 +18,7 @@
 #
 # Runs under Windows PowerShell 5.1 and PowerShell 7 on Linux (CI).
 param(
-  [ValidateSet("cloudflare", "netlify", "github")] [string]$Target = "cloudflare",
+  [ValidateSet("cloudflare", "netlify", "vercel", "github")] [string]$Target = "cloudflare",
   [string]$GroqModel = "openai/gpt-oss-120b",
   [string]$GeminiModel = "gemini-3.8-flash",
   [string]$ClaudeModel = "claude-opus-5-5"
@@ -63,6 +64,11 @@ switch ($Target) {
   "netlify" {
     Write-Host "Netlify: drag the folder onto app.netlify.com/drop (or Sites -> Add new site -> Deploy manually)."
     Write-Host "Then Site configuration -> Environment variables -> add GROQ_API_KEY, GEMINI_API_KEY and/or ANTHROPIC_API_KEY, and Deploys -> Trigger deploy."
+  }
+  "vercel" {
+    Write-Host "Vercel: push to GitHub and import the repo at vercel.com/new. The root"
+    Write-Host "vercel.json builds this folder and deploys api/relay.js as the key-holding relay."
+    Write-Host "Then Settings -> Environment Variables -> add GROQ_API_KEY, GEMINI_API_KEY and/or ANTHROPIC_API_KEY, and redeploy."
   }
   "github" {
     Write-Host "GitHub Pages: the workflow in .github/workflows/build.yml publishes this folder"

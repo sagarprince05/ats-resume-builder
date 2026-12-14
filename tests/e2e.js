@@ -476,6 +476,71 @@
       } finally { window.fetch = realFetch; delete globalThis.process; }
     });
 
+    await test('Vercel relay function: both path forms, key injection, guards', async () => {
+      globalThis.process = { env: { GROQ_API_KEY: 'gsk_server', GEMINI_API_KEY: 'AQ.server', ANTHROPIC_API_KEY: 'sk-ant-server' } };
+      const mod = await import('/api/relay.js?t=' + Date.now());
+      const seen = []; const realFetch = window.fetch;
+      window.fetch = async (url, init) => { seen.push({ url: String(url), auth: init.headers.authorization || init.headers['x-goog-api-key'] || init.headers['x-api-key'] }); return new Response('{"choices":[]}', { status: 200, headers: { 'content-type': 'application/json' } }); };
+      // The relay is reached two ways and must behave identically: vercel.json
+      // rewrites /api/* to /api/relay?path=*, but if a deployment hands the
+      // function the original URL instead, the pathname still carries the path.
+      const viaRewrite = (path, o = {}) => {
+        const [p, q] = path.split('?');
+        return new Request('https://x.vercel.app/api/relay?path=' + p + (q ? '&' + q : ''), Object.assign({ method: 'GET' }, o));
+      };
+      const viaPathname = (path, o = {}) => new Request('https://x.vercel.app/api/' + path, Object.assign({ method: 'GET' }, o));
+      const call = async (path, o = {}, mk = viaRewrite) => { const r = await mod.default.fetch(mk(path, o)); return { status: r.status, body: await r.json() }; };
+      try {
+        assert(typeof mod.default.fetch === 'function', 'Vercel needs a default export with a fetch() handler');
+        eq(mod.config.runtime, 'nodejs', 'streaming passthrough and 300s need the Node runtime');
+        eq(mod.config.maxDuration, 300, 'a slow Claude reply needs the full Hobby duration');
+
+        for (const mk of [viaRewrite, viaPathname]) {
+          const label = mk === viaRewrite ? 'rewritten' : 'original';
+          seen.length = 0;
+          const h = await call('health', {}, mk);
+          eq(h.status, 200, label + ': health status'); eq(h.body.ok, true); eq(h.body.keys.groq, true); eq(h.body.keys.claude, true);
+          eq((await call('groq/chat/completions', { method: 'POST', body: '{}' }, mk)).status, 200, label + ': groq status');
+          eq(seen[0].auth, 'Bearer gsk_server', label + ': Groq key must be added server-side');
+          eq(seen[0].url, 'https://api.groq.com/openai/v1/chat/completions', label + ': groq url');
+          eq((await call('gemini/models/gemini-3.8-flash:generateContent', { method: 'POST', body: '{}' }, mk)).status, 200, label + ': gemini status');
+          eq(seen[1].auth, 'AQ.server', label + ': Gemini key must be added server-side');
+          eq(seen[1].url, 'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent', label + ': gemini url');
+          eq((await call('claude/messages', { method: 'POST', body: '{}' }, mk)).status, 200, label + ': claude status');
+          eq(seen[2].auth, 'sk-ant-server', label + ': Claude key must be added server-side');
+          eq(seen[2].url, 'https://api.anthropic.com/v1/messages', label + ': claude url');
+          // The caller's own query string survives; the internal ?path= never leaks upstream.
+          eq((await call('gemini/models?pageSize=200', {}, mk)).status, 200, label + ': model list status');
+          eq(seen[3].url, 'https://generativelanguage.googleapis.com/v1beta/models?pageSize=200', label + ': query passthrough');
+          // Everything outside the allow-list is refused.
+          eq((await call('groq/embeddings', {}, mk)).status, 404, label + ': unlisted route');
+          eq((await call('claude/complete', { method: 'POST', body: '{}' }, mk)).status, 404, label + ': unlisted claude route');
+          eq((await call('gemini/models/evil:streamGenerateContent', { method: 'POST', body: '{}' }, mk)).status, 404, label + ': unlisted gemini route');
+          eq((await call('openai/chat/completions', { method: 'POST', body: '{}' }, mk)).status, 404, label + ': unknown provider');
+          eq((await call('groq/chat/completions', {}, mk)).status, 405, label + ': wrong method');
+          eq((await call('groq/chat/completions', { method: 'POST', body: 'x'.repeat(500 * 1024) }, mk)).status, 413, label + ': oversized body');
+        }
+
+        // Another site may not spend the quota. 'origin' is a forbidden header,
+        // so a browser refuses to set it on a Request -- stand one in instead.
+        const withOrigin = o => ({
+          url: 'https://x.vercel.app/api/relay?path=groq/chat/completions',
+          method: 'POST', headers: { get: n => (n === 'origin' ? o : null) },
+          text: async () => '{}'
+        });
+        eq((await mod.default.fetch(withOrigin('https://evil.example'))).status, 403, 'a cross-origin caller must be refused');
+        eq((await mod.default.fetch(withOrigin('https://x.vercel.app'))).status, 200, 'the site\'s own pages must be allowed');
+        eq((await mod.default.fetch(withOrigin(null))).status, 200, 'a request without an origin must be allowed');
+
+        // A missing key is reported as a server-side setup problem, not a browser one.
+        globalThis.process = { env: {} };
+        const noKey = await call('groq/chat/completions', { method: 'POST', body: '{}' });
+        eq(noKey.status, 500);
+        assert(/GROQ_API_KEY is not set/.test(noKey.body.error.message), 'message: ' + noKey.body.error.message);
+        assert(/Environment Variables/.test(noKey.body.error.message), 'should name where to set it: ' + noKey.body.error.message);
+      } finally { window.fetch = realFetch; delete globalThis.process; }
+    });
+
     const failed = results.filter(r => !r.ok).length;
     log(failed ? 'fail' : 'pass', `${results.length - failed} passed, ${failed} failed`);
     window.__done = true;
