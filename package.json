@@ -1,0 +1,12 @@
+{
+  "name": "ats-resume-builder",
+  "private": true,
+  "type": "module",
+  "description": "Static ATS resume builder. This file exists only so hosts run api/relay.js as real ESM instead of transpiling it to CommonJS; the app itself has no dependencies and no build step.",
+  "scripts": {
+    "build:vercel": "bash hosting/build-site.sh vercel",
+    "build:cloudflare": "bash hosting/build-site.sh cloudflare",
+    "build:netlify": "bash hosting/build-site.sh netlify",
+    "build:github": "bash hosting/build-site.sh github"
+  }
+}
