@@ -110,7 +110,8 @@
           <div><b>${esc(info.name)}</b><small>${esc(f.name || 'Name not found')}${bits ? ' · ' + esc(bits) : ''}</small></div>
           <button type="button" class="btn btn-sm" data-action="pick-file">Replace</button>
         </div>
-        ${info.note ? `<div class="hint" style="margin-top:8px">${esc(info.note)}</div>` : ''}`;
+        <div class="hint" style="margin-top:8px">Kept on this device - upload once, then just paste each new job description.</div>
+        ${info.note ? `<div class="hint" style="margin-top:6px">${esc(info.note)}</div>` : ''}`;
     } else {
       body = `<div class="dropzone" id="dropzone" data-action="pick-file" role="button" tabindex="0" aria-label="Upload your CV">
           <div class="dz-icon">${icon('upload')}</div>
@@ -190,7 +191,7 @@
       stopProgressMessages();
       body = `<div class="jd-status error"><span class="pulse"></span><span>${esc(r.error)}</span><button type="button" class="btn btn-sm" data-action="retry-ai">Retry</button></div>
         <div class="next-row" style="margin-top:12px">
-          <button type="button" class="btn" data-action="try-another">${icon('upload')} Try another resume</button>
+          <button type="button" class="btn" data-action="next-posting">${icon('plus')} Next job description</button>
           <button type="button" class="btn" data-action="edit-details">${icon('edit')} Edit details by hand</button>
         </div>`;
     } else {
@@ -198,11 +199,12 @@
       // Here, just the two ways forward.
       done = true;
       stopProgressMessages();
-      body = `<div class="ready-banner">${icon('check')}<div><b>Your resume is ready</b><small>Download it on the right, or make changes below.</small></div></div>
+      body = `<div class="ready-banner">${icon('check')}<div><b>Your resume is ready</b><small>Download it on the right. It is kept under <b>Saved CVs</b>, so you can come back to it any time.</small></div></div>
         <div class="next-row">
-          <button type="button" class="btn btn-primary" data-action="try-another">${icon('upload')} Try another resume</button>
+          <button type="button" class="btn btn-primary" data-action="next-posting">${icon('plus')} Next job description</button>
           <button type="button" class="btn" data-action="edit-details">${icon('edit')} Edit details by hand</button>
-        </div>`;
+        </div>
+        <div class="again-row"><button type="button" class="btn btn-ghost btn-sm" data-action="try-another">${icon('upload')} Use a different CV</button></div>`;
     }
     el.innerHTML = stepShell(3, done ? 'All done' : 'Your resume', done, body);
   }
@@ -240,7 +242,14 @@
       if (a === 'use-title') { emit('use-title', { title: b.dataset.title }); return; }
       emit(a);
     });
-    root.addEventListener('input', e => { if (e.target.id === 'jdInput') { emit('jd', { text: e.target.value }); paintGo(); paintStepper(); } });
+    let pasted = false;
+    root.addEventListener('paste', e => { if (e.target.id === 'jdInput') pasted = true; });
+    root.addEventListener('input', e => {
+      if (e.target.id !== 'jdInput') return;
+      emit('jd', { text: e.target.value, pasted });
+      pasted = false;
+      paintGo(); paintStepper();
+    });
     // Ctrl+Enter in the posting box submits, for keyboard users.
     root.addEventListener('keydown', e => { if (e.target.id === 'jdInput' && e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); emit('submit'); } });
     // Leaving the box counts as "finished": optimise now rather than waiting out the idle timer.

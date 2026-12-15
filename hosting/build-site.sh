@@ -27,6 +27,11 @@ relay="/api"; [ "$target" = "github" ] && relay=""
 printf "window.APP_CONFIG = { groqKey: '', groqModel: '%s', geminiKey: '', geminiModel: '%s', claudeKey: '', claudeModel: '%s', provider: '', relay: '%s' };\n" \
   "$groq_model" "$gemini_model" "$claude_model" "$relay" > "$out/js/config.js"
 
+# Give this build its own service-worker cache, so visitors never end up
+# running new HTML against JavaScript cached from the previous deploy.
+stamp="$(date -u +%Y%m%d%H%M%S)"
+sed "s/__BUILD__/$stamp/" "$root/sw.js" > "$out/sw.js"
+
 # Platform files (relay function, headers).
 if [ -d "$root/hosting/$target" ]; then cp -r "$root/hosting/$target/." "$out/"; fi
 

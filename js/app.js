@@ -21,7 +21,7 @@
     scoreRing: $('scoreRing'), scoreValue: $('scoreValue'), scoreGrade: $('scoreGrade'), scoreHint: $('scoreHint'),
     checkResults: $('checkResults'), modalRoot: $('modalRoot'), toastRoot: $('toastRoot'), importFile: $('importFile'),
     workspace: document.querySelector('.workspace'), welcome: $('welcome'), atsChip: $('atsChip'), atsChipVal: $('atsChipVal'),
-    flow: $('flow')
+    flow: $('flow'), library: $('library')
   };
 
   /* ---------------- simple flow vs full editor ---------------- */
@@ -316,6 +316,90 @@
     if (draft[draft.provider].key) loadModels(draft.provider, draft[draft.provider].key, { announce: true });
   }
 
+  /* ---------------- saved CVs ----------------
+     Every finished run is kept, so a CV is uploaded once and the user then
+     just keeps pasting postings. The panel is a third column while there is
+     something in it, a slide-over on narrower screens, its own tab on
+     phones. */
+  function libCount() { return window.Library.count(); }
+  function syncLibrary() {
+    const n = libCount();
+    els.workspace.dataset.lib = n ? 'on' : 'off';
+    const btn = $('btnLibrary'); const bc = $('btnLibraryCount'); const tab = $('mtabLibrary');
+    if (btn) { btn.hidden = !n; btn.setAttribute('aria-pressed', els.library.classList.contains('open') ? 'true' : 'false'); }
+    if (bc) bc.textContent = n;
+    if (tab) tab.hidden = !n;
+    if (!n) {
+      els.library.classList.remove('open');
+      if (els.workspace.dataset.view === 'library') showMobileView('preview');
+    }
+  }
+  function toggleLibrary() {
+    closeMenus();
+    const open = els.library.classList.toggle('open');
+    const btn = $('btnLibrary'); if (btn) btn.setAttribute('aria-pressed', open ? 'true' : 'false');
+    // Thumbnails cannot be measured while the panel is off-screen, so draw
+    // them the moment it comes into view.
+    if (open) window.Library.render();
+  }
+  /* Save the finished resume against the posting it was written for. */
+  function saveToLibrary(extra) {
+    if (RB.isEmpty(state) || !hasJd()) return;
+    // Keeping a copy must never be able to break the rewrite that produced
+    // it: a storage or render failure here costs the user a list entry, not
+    // the resume they just waited for.
+    try {
+      const jd = prefs.jd || '';
+      const role = (extra && extra.role) || window.Library.roleFromJd(jd);
+      window.Library.add({
+        role, company: window.Library.companyFromJd(jd), jd,
+        state: JSON.parse(JSON.stringify(state)),
+        provider: (extra && extra.provider) || '', changes: (extra && extra.changes) || 0
+      });
+      syncLibrary();
+      window.Library.render();
+    } catch (e) { console.error('Could not save to the CV list', e); window.__libError = String(e && e.message || e); }
+  }
+  /* Opening a saved CV makes it the one on screen, ready to download or
+     edit. The original upload is untouched - it lives in the tailor
+     baseline, so the next posting still starts from the real CV. */
+  function openFromLibrary(id) {
+    const it = window.Library.get(id);
+    if (!it) return;
+    cancelAiRun();
+    prefs.jd = it.jd || ''; prefs.submitted = true;
+    lastRunJd = (it.jd || '').trim(); prefs.lastRunJd = lastRunJd;
+    savePrefs();
+    lastTailor = { changes: [], count: it.changes || 0, at: it.at, ai: !!it.provider, providerName: it.provider || 'AI' };
+    jdError = '';
+    replaceState(RB.normalize(it.state), `Opened "${it.role || 'saved CV'}".`);
+    renderJdResults();
+    if (window.innerWidth <= 900) showMobileView('preview');
+  }
+  function deleteFromLibrary(id) {
+    const it = window.Library.get(id);
+    window.Library.remove(id);
+    syncLibrary();
+    window.Library.render();
+    toast(it ? `Deleted "${it.role || 'saved CV'}".` : 'Deleted.');
+  }
+  function clearLibrary() {
+    const n = libCount();
+    if (!n) return;
+    modal({
+      title: `Delete all ${n} saved CV${n === 1 ? '' : 's'}?`,
+      body: '<p>The CVs generated for each job description are removed from this device. Your uploaded CV and the one on screen are kept.</p>',
+      confirmText: 'Delete all', danger: true,
+      onConfirm: () => { window.Library.clear(); syncLibrary(); window.Library.render(); toast('All saved CVs deleted.'); }
+    });
+  }
+  function showMobileView(view) {
+    els.workspace.dataset.view = view;
+    document.querySelectorAll('.mtab').forEach(x => x.classList.toggle('active', x.dataset.view === view));
+    if (view === 'preview') layoutPage();
+    if (view === 'library') window.Library.render();
+  }
+
   /* ---------------- job description & optimisation ---------------- */
   let jdTimer = null;
   let lastTailor = null;      // { changes, count, at, ai, usage }
@@ -348,9 +432,11 @@
   }
   function scheduleAutoRun(delay) { clearTimeout(autoTimer); autoTimer = setTimeout(autoRunIfReady, delay); }
 
-  function onJdInput(text) {
+  function onJdInput(text, opts) {
     prefs.jd = text; savePrefs();
-    if (isSimple()) { scheduleAutoRun(3000); return; }
+    // A paste is finished text, so there is nothing to wait for; typing
+    // still gets the idle delay so free quota is not spent on every pause.
+    if (isSimple()) { scheduleAutoRun(opts && opts.pasted ? 400 : 3000); return; }
     if (!isSimple()) {
       // The full editor keeps its live behaviour.
       jdWorking = true; jdError = '';
@@ -376,7 +462,24 @@
     setTimeout(() => { const s3 = document.getElementById('step3'); if (s3) s3.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); }, 150);
   }
 
-  /* Start over with a fresh CV. Design settings are kept. */
+  /* Next posting, same CV. The uploaded resume is restored from the tailor
+     baseline so the new posting is written from the original, not from the
+     version that was tailored for the last one. The finished CV is already
+     in the saved list, so nothing is lost. */
+  function nextPosting() {
+    const base = tailorBase();
+    prefs.jd = ''; prefs.submitted = false; prefs.lastRunJd = ''; savePrefs();
+    lastRunJd = '';
+    cancelAiRun();
+    lastTailor = null; jdError = '';
+    if (base) { localStorage.removeItem(TAILOR_BASE_KEY); replaceState(RB.normalize(base.state), 'Ready for the next job description.'); }
+    else { window.Flow.refreshAll(); renderPreview(); toast('Ready for the next job description.'); }
+    setMode('simple');
+    els.flow.scrollTop = 0;
+    renderJdResults();
+    setTimeout(() => window.Flow.focusJd(), 200);
+  }
+  /* Start over with a different CV entirely. */
   function tryAnother() {
     const next = RB.defaultState(); next.settings = Object.assign({}, state.settings);
     prefs.jd = ''; prefs.upload = null; prefs.submitted = false; prefs.welcomeDismissed = false; prefs.lastRunJd = ''; savePrefs();
@@ -425,6 +528,7 @@
       const wasFocused = jdBox && document.activeElement === jdBox;
       const caret = wasFocused ? jdBox.selectionStart : 0;
       replaceState(res.state, `Resume rewritten for this posting by ${pname}: ${res.changes.length} change${res.changes.length === 1 ? '' : 's'}.`);
+      saveToLibrary({ role: title || '', provider: pname, changes: res.changes.length });
       if (wasFocused) { const nb = document.getElementById('jdInput'); if (nb) { nb.focus(); try { nb.setSelectionRange(caret, caret); } catch (e) { /* ignore */ } } }
     } catch (e) {
       if (e.name === 'AbortError' || run !== aiRun) return;
@@ -446,6 +550,7 @@
     const changed = JSON.stringify(state) !== before;
     if (changed || !lastTailor || !lastTailor.count) lastTailor = { changes: res.changes, count: res.count, at: Date.now() };
     if (changed) {
+      saveToLibrary({ changes: res.count });
       recordChange('structural');
       window.Editor.setState(state);
       renderPreview(); scheduleSave();
@@ -623,7 +728,8 @@
   function onEditorChange(kind, detail) {
     switch (kind) {
       case 'finish': openMenu('downloadMenu'); return;
-      case 'jd': onJdInput(detail.text); return;
+      case 'jd': onJdInput(detail.text, detail); return;
+      case 'next-posting': nextPosting(); return;
       case 'upload': handleUpload(detail.file); return;
       case 'pick-file': els.importFile.click(); return;
       case 'load-sample': loadSample(); return;
@@ -875,17 +981,15 @@
     $('zoomOut').addEventListener('click', () => setZoom(Math.max(0.3, Math.round((currentScale() - 0.1) * 10) / 10)));
     $('zoomFit').addEventListener('click', () => setZoom('fit'));
 
+    $('btnLibrary').addEventListener('click', toggleLibrary);
+
     // Mobile tabs
-    document.querySelectorAll('.mtab').forEach(b => b.addEventListener('click', () => {
-      document.querySelectorAll('.mtab').forEach(x => x.classList.toggle('active', x === b));
-      els.workspace.dataset.view = b.dataset.view;
-      if (b.dataset.view === 'preview') layoutPage();
-    }));
+    document.querySelectorAll('.mtab').forEach(b => b.addEventListener('click', () => showMobileView(b.dataset.view)));
 
     // Keyboard shortcuts
     document.addEventListener('keydown', e => {
       const mod = e.ctrlKey || e.metaKey;
-      if (!mod) { if (e.key === 'Escape') { closeMenus(); if (drawerOpen()) closeDrawer(); } return; }
+      if (!mod) { if (e.key === 'Escape') { closeMenus(); if (drawerOpen()) closeDrawer(); els.library.classList.remove('open'); } return; }
       const inField = /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement && document.activeElement.tagName);
       if (e.key.toLowerCase() === 'p') { e.preventDefault(); if (!RB.isEmpty(state)) doPrint(); }
       else if (e.key.toLowerCase() === 's') { e.preventDefault(); window.Exporter.downloadJSON(state); toast('Backup saved'); }
@@ -915,7 +1019,25 @@
       window.addEventListener('focus', beat);
       return;
     }
-    if ('serviceWorker' in navigator && (location.protocol === 'https:' || ['localhost', '127.0.0.1'].includes(location.hostname))) {
+    // ?test=1 keeps the worker out of the way: the test suite and manual
+    // checks must see the files on disk, not a previous run's cache.
+    const noSw = /[?&]test=1/.test(location.search);
+    if (noSw && 'serviceWorker' in navigator) {
+      navigator.serviceWorker.getRegistrations().then(rs => rs.forEach(r => r.unregister())).catch(() => {});
+    }
+    if (!noSw && 'serviceWorker' in navigator && (location.protocol === 'https:' || ['localhost', '127.0.0.1'].includes(location.hostname))) {
+      // Static files are served from the cache for speed. When a deploy
+      // installs a new worker it brings a new cache with it, so reload once
+      // to make sure the page is not left running the previous version's
+      // JavaScript. Only when a worker was already in charge: the very first
+      // registration must not bounce the page.
+      const had = !!navigator.serviceWorker.controller;
+      let reloading = false;
+      navigator.serviceWorker.addEventListener('controllerchange', () => {
+        if (!had || reloading) return;
+        reloading = true;
+        location.reload();
+      });
       window.addEventListener('load', () => { navigator.serviceWorker.register('sw.js').catch(() => {}); });
     }
   }
@@ -935,6 +1057,14 @@
       getAi: () => { const a = window.AI.active(); return { on: !!a.key, name: a.key ? a.spec.name : '', managed: window.AI.managed() }; }
     });
     els.workspace.dataset.mode = prefs.mode === 'edit' ? 'edit' : 'simple';
+    window.Library.init(els.library, (kind, d) => {
+      if (kind === 'open') openFromLibrary(d.id);
+      else if (kind === 'delete') deleteFromLibrary(d.id);
+      else if (kind === 'clear') clearLibrary();
+      else if (kind === 'close') { els.library.classList.remove('open'); syncLibrary(); }
+    });
+    syncLibrary();
+    window.Library.render();
     bindToolbar();
     refreshAiUi();
     renderPreview();

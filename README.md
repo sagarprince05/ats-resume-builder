@@ -61,15 +61,17 @@ Anyone holding the exe can extract a baked-in key, so only bake keys you are wil
 
 Three steps on one screen:
 
-1. **Upload your CV** — drop a PDF, Word (.docx) or text file onto the page, or click to browse.
-2. **Paste the job description.**
+1. **Upload your CV** — drop a PDF, Word (.docx) or text file onto the page, or click to browse. You do this once: the CV is kept on your device, and step 1 then shows it with a **Replace** button.
+2. **Paste the job description.** Pasting starts the rewrite straight away; typing it out waits until you stop.
 3. **Download** as PDF, Word or plain text.
 
-The rewrite runs automatically as soon as both are filled in, and again whenever the job description changes. What changed is listed under step 3, and "Undo all" restores your original.
+The rewrite runs automatically as soon as both are filled in, and again whenever the job description changes. What changed is listed under step 3, and "Undo all" restores your original. **Next job description** clears the posting and starts the next one from your original CV, with no second upload.
+
+**Saved CVs.** Every finished run is kept in a panel beside the preview: a page thumbnail, the posting's job title and company, and the date. Click one to bring it back on screen and download it, the cross next to it to delete just that one, or **Delete all** to clear the lot. The last 25 are kept, on your device only. On a laptop the panel is a column of its own; on a narrower screen it slides over the preview from a **Saved CVs** button; on a phone it is a tab.
 
 Everything else — editing sections by hand, templates, fonts, section order, the ATS score breakdown — sits behind **Edit details by hand** at the bottom, and **Simple view** brings you back.
 
-**AI layer (optional, recommended).** Open the ⋯ menu → AI settings and paste your own API key. Two free providers are supported:
+**AI layer.** On a hosted copy the site owner's keys live in the host's environment variables and the app never asks a visitor for one (see `hosting/HOSTING.md`). Running it yourself with no relay, open the ⋯ menu → AI settings and paste your own API key. Three providers are supported:
 
 | Provider | Key from | Cost |
 |---|---|---|
@@ -123,13 +125,24 @@ A sample resume to try the upload with is in `samples/`.
 - Plain text (.txt) for pasting into online application forms.
 - JSON backup that you can re-import later or on another device.
 
+**Speed**
+- Opening the app loads about 290 KB of JavaScript. The PDF reader, the Word
+  reader and the Word writer (just over 2 MB together) are fetched the first
+  time a file is actually read or written, not on every visit.
+- The service worker serves the app's own files from the cache and refreshes
+  them in the background, so a repeat visit needs no network round-trips.
+  Each build gets its own cache, and the page reloads once when a new one
+  takes over, so a deploy can never leave stale code behind.
+- Saved-CV thumbnails are drawn once, when they scroll into view.
+
 ## Files
 
 ```
 index.html        page shell
 css/app.css       editor UI styles
 css/resume.css    resume document + template styles (what gets printed)
-js/data.js        data model, defaults, sample data, storage
+js/data.js        data model, defaults, sample data, storage, lazy script loader
+js/library.js     saved CVs: storage, thumbnails, the panel
 js/editor.js      left-hand form
 js/preview.js     resume HTML rendering + plain-text structure
 js/ats.js         scoring and keyword extraction

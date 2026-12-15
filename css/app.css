@@ -33,6 +33,7 @@
   --rail-w: 236px;
   --panel-w: 480px;
   --flow-w: 440px;
+  --lib-w: 248px;
   --focus: 0 0 0 3px rgba(79, 70, 229, .18);
   font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, Roboto, "Helvetica Neue", Arial, sans-serif;
   font-feature-settings: "cv02", "cv03", "cv04", "cv11";
@@ -202,6 +203,50 @@ html[data-theme="dark"] .btn-primary { color: #fff; }
 .workspace[data-mode="simple"] .full-editor { display: none; }
 .workspace[data-mode="edit"] .flow { display: none; }
 .full-editor { display: contents; }
+/* Saved CVs sit in a third column, and only once there is one to show. */
+.library { display: none; }
+.workspace[data-lib="on"] { grid-template-columns: var(--rail-w) var(--panel-w) 1fr var(--lib-w); }
+.workspace[data-lib="on"][data-mode="simple"] { grid-template-columns: var(--flow-w) 1fr var(--lib-w); }
+.workspace[data-lib="on"] .library { display: flex; }
+
+/* ---------- Saved CVs ---------- */
+.library {
+  flex-direction: column; min-width: 0; background: var(--panel);
+  border-left: 1px solid var(--border);
+}
+.lib-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 12px 10px 14px; border-bottom: 1px solid var(--border); }
+.lib-head h2 { font-size: 13px; font-weight: 700; display: flex; align-items: center; gap: 7px; letter-spacing: -.01em; }
+.lib-head h2 .ic { width: 16px; height: 16px; color: var(--accent-2); }
+.lib-count { font-size: 11.5px; font-weight: 700; color: var(--muted); background: var(--panel-3); border-radius: 999px; padding: 1px 7px; font-variant-numeric: tabular-nums; }
+/* max-content rows, not auto: the cards clip their own corners
+   (overflow:hidden), which drops a grid item's minimum size to zero and
+   would let the rows squash the thumbnails to fit the panel. */
+.lib-list { flex: 1; overflow-y: auto; padding: 10px; display: grid; gap: 10px; align-content: start; grid-auto-rows: max-content; }
+.lib-foot { padding: 9px 10px; border-top: 1px solid var(--border); }
+.lib-clear { width: 100%; justify-content: center; color: var(--danger); }
+.lib-clear:hover { background: var(--danger-soft); border-color: color-mix(in srgb, var(--danger) 35%, var(--border)); }
+
+.lib-card { position: relative; border: 1px solid var(--border); border-radius: 11px; background: var(--panel); overflow: hidden; }
+.lib-card:hover { border-color: var(--border-2); }
+.lib-open { display: block; width: 100%; text-align: left; border: 0; background: transparent; padding: 0; cursor: pointer; color: inherit; font: inherit; }
+.lib-open:focus-visible { outline: 2px solid var(--accent-2); outline-offset: -2px; }
+.lib-thumb { display: block; position: relative; overflow: hidden; background: #fff; width: 100%; aspect-ratio: 8.5 / 11; border-bottom: 1px solid var(--border); }
+.lib-thumb-skel { position: absolute; inset: 0; background: linear-gradient(180deg, #f3f5f9, #e9edf4); }
+.lib-page { position: absolute; top: 0; left: 0; transform-origin: top left; box-shadow: none; border-radius: 0; pointer-events: none; }
+.lib-meta { display: block; padding: 8px 32px 9px 10px; }
+.lib-meta b { font-size: 12.5px; line-height: 1.3; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.lib-meta small { display: block; color: var(--muted); font-size: 11px; margin-top: 2px; }
+.lib-del {
+  position: absolute; right: 6px; bottom: 7px; width: 22px; height: 22px; padding: 0;
+  display: grid; place-items: center; border-radius: 7px; cursor: pointer;
+  border: 1px solid var(--border); background: var(--panel); color: var(--muted);
+}
+.lib-del .ic { width: 13px; height: 13px; }
+.lib-del:hover { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 40%, var(--border)); background: var(--danger-soft); }
+.lib-empty { text-align: center; color: var(--muted); font-size: 12px; padding: 26px 12px; line-height: 1.5; }
+.lib-empty .ic { width: 22px; height: 22px; opacity: .5; }
+.lib-empty b { display: block; color: var(--text); font-size: 13px; margin: 8px 0 4px; }
+.lib-toggle { display: none; }
 
 /* ---------- Simple three-step flow ---------- */
 .flow { overflow-y: auto; border-right: 1px solid var(--border); padding: 24px 22px 60px; background: var(--bg); }
@@ -662,6 +707,12 @@ kbd { font: 11.5px "Segoe UI", system-ui, sans-serif; border: 1px solid var(--bo
 .mobile-tabs { display: none; }
 @media (max-width: 1240px) {
   :root { --rail-w: 64px; --panel-w: 440px; --flow-w: 400px; }
+  /* No room for a third column: the panel slides over the preview instead. */
+  .workspace[data-lib="on"] { grid-template-columns: var(--rail-w) var(--panel-w) 1fr; }
+  .workspace[data-lib="on"][data-mode="simple"] { grid-template-columns: var(--flow-w) 1fr; }
+  .library { position: fixed; top: var(--topbar-h); right: 0; bottom: 0; width: min(300px, 86vw); z-index: 45; box-shadow: 0 10px 40px rgba(20, 22, 45, .18); transform: translateX(100%); transition: transform .18s ease; }
+  .workspace[data-lib="on"] .library.open { transform: translateX(0); }
+  .lib-toggle { display: inline-flex; }
   .rail-back .lbl { display: none; }
   .rail { padding: 10px 8px; }
   .rail-item { justify-content: center; padding: 10px 0; }
@@ -682,6 +733,12 @@ kbd { font: 11.5px "Segoe UI", system-ui, sans-serif; border: 1px solid var(--bo
   .workspace { display: block; height: auto; }
   .workspace[data-view="editor"] .preview-pane { display: none; }
   .workspace[data-view="preview"] .rail, .workspace[data-view="preview"] .panel, .workspace[data-view="preview"] .flow { display: none; }
+  .library { position: static; width: auto; transform: none; box-shadow: none; border-left: 0; border-top: 1px solid var(--border); min-height: 60vh; }
+  .workspace[data-lib="on"] .library, .workspace[data-lib="on"] .library.open { display: none; }
+  .workspace[data-lib="on"][data-view="library"] .library { display: flex; }
+  .workspace[data-view="library"] .rail, .workspace[data-view="library"] .panel, .workspace[data-view="library"] .flow, .workspace[data-view="library"] .preview-pane { display: none; }
+  .lib-list { grid-template-columns: 1fr 1fr; }
+  .lib-toggle { display: none; }
   .flow { border-right: 0; padding: 16px 14px 40px; }
   .full-editor { display: block; }
   .rail-back .lbl { display: inline; }
@@ -706,6 +763,7 @@ kbd { font: 11.5px "Segoe UI", system-ui, sans-serif; border: 1px solid var(--bo
      by listing every panel, so adding new UI can never leak into the PDF. */
   body > *:not(.workspace) { display: none !important; }
   .workspace > *:not(.preview-pane) { display: none !important; }
+  .library { display: none !important; }
   .preview-pane > *:not(.preview-scroll) { display: none !important; }
   .page-break-guide, .empty-page, .preview-actions { display: none !important; }
   .preview-scroll > *:not(.page-wrap) { display: none !important; }

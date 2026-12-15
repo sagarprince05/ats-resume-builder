@@ -110,6 +110,7 @@
   <div class="mobile-tabs" role="tablist">
     <button class="mtab active" data-view="editor" role="tab"><svg class="ic"><use href="#i-edit"/></svg> Build</button>
     <button class="mtab" data-view="preview" role="tab"><svg class="ic"><use href="#i-eye"/></svg> Preview</button>
+    <button class="mtab" id="mtabLibrary" data-view="library" role="tab" hidden><svg class="ic"><use href="#i-layers"/></svg> Saved</button>
   </div>
 
   <main class="workspace" data-view="editor" data-mode="simple">
@@ -129,6 +130,7 @@
           <button class="btn btn-sm" id="zoomFit" title="Fit page to the panel">Fit</button>
         </div>
         <div class="page-info" id="pageInfo">1 page</div>
+        <button class="btn btn-sm lib-toggle" id="btnLibrary" hidden aria-pressed="false"><svg class="ic"><use href="#i-layers"/></svg> Saved CVs <b id="btnLibraryCount">0</b></button>
       </div>
       <div class="preview-scroll" id="previewScroll">
         <div class="page-wrap" id="pageWrap">
@@ -149,6 +151,17 @@
         </div>
       </div>
     </section>
+
+    <aside class="library" id="library" aria-label="Saved CVs">
+      <div class="lib-head">
+        <h2><svg class="ic"><use href="#i-layers"/></svg> Saved CVs <span class="lib-count" id="libCount">0</span></h2>
+        <button class="ibtn" id="libClose" aria-label="Hide saved CVs"><svg class="ic"><use href="#i-x"/></svg></button>
+      </div>
+      <div class="lib-list" id="libList"></div>
+      <div class="lib-foot" id="libFoot" hidden>
+        <button type="button" class="btn btn-sm lib-clear" id="libClear"><svg class="ic"><use href="#i-trash"/></svg> Delete all</button>
+      </div>
+    </aside>
   </main>
 
   <aside class="drawer" id="atsDrawer" aria-label="ATS analysis" aria-hidden="true">
@@ -177,20 +190,21 @@
   <div id="verbPopover" class="verb-popover" hidden></div>
   <input type="file" id="importFile" accept=".pdf,.docx,.txt,.md,.json,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain,application/json" hidden>
 
-  <script src="vendor/docx.iife.js" defer></script>
-  <script src="vendor/pdf.min.js" defer></script>
-  <script src="vendor/mammoth.browser.min.js" defer></script>
-  <script src="js/config.js"></script>
-  <script src="js/desktop.js"></script>
-  <script src="js/data.js"></script>
-  <script src="js/parse.js"></script>
-  <script src="js/ai.js"></script>
-  <script src="js/flow.js"></script>
-  <script src="js/editor.js"></script>
-  <script src="js/preview.js"></script>
-  <script src="js/ats.js"></script>
-  <script src="js/tailor.js"></script>
-  <script src="js/export.js"></script>
-  <script src="js/app.js"></script>
+  <!-- docx (1.1 MB), pdf.js (310 KB) and mammoth (630 KB) are loaded by
+       RB.loadScript the first time a file is read or a Word file exported,
+       so opening the app does not pay for ~2 MB it may never need. -->
+  <script src="js/config.js" defer></script>
+  <script src="js/desktop.js" defer></script>
+  <script src="js/data.js" defer></script>
+  <script src="js/parse.js" defer></script>
+  <script src="js/ai.js" defer></script>
+  <script src="js/flow.js" defer></script>
+  <script src="js/library.js" defer></script>
+  <script src="js/editor.js" defer></script>
+  <script src="js/preview.js" defer></script>
+  <script src="js/ats.js" defer></script>
+  <script src="js/tailor.js" defer></script>
+  <script src="js/export.js" defer></script>
+  <script src="js/app.js" defer></script>
 </body>
 </html>

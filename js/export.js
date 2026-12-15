@@ -70,6 +70,7 @@
 
   /* ---------- Word ---------- */
   async function downloadDocx(state) {
+    if (!window.docx) await RB.loadScript('vendor/docx.iife.js').catch(() => {});
     const D = window.docx;
     if (!D) throw new Error('The Word export library has not loaded. Check your internet connection and try again.');
     const { Document, Packer, Paragraph, TextRun, AlignmentType, BorderStyle, TabStopType, LevelFormat, ExternalHyperlink, Tab } = D;

@@ -285,8 +285,29 @@
     o[keys[keys.length - 1]] = value;
   }
 
+  /* ---------------- lazy vendor scripts ----------------
+     docx (1.1 MB), mammoth (630 KB) and pdf.js (310 KB) are only needed
+     when the user uploads a PDF/Word file or downloads a Word file. Loading
+     them up front cost ~2 MB of parse time on every boot, which is what made
+     the app feel slow to open. They are fetched on first use instead; each
+     URL is loaded at most once, and concurrent callers share one promise. */
+  const scriptPromises = {};
+  function loadScript(src) {
+    if (window.__noLazyVendor) return Promise.resolve();   // tests may preload
+    if (scriptPromises[src]) return scriptPromises[src];
+    scriptPromises[src] = new Promise((resolve, reject) => {
+      const existing = document.querySelector(`script[src="${src}"]`);
+      if (existing && existing.dataset.loaded === '1') { resolve(); return; }
+      const el = existing || document.createElement('script');
+      el.addEventListener('load', () => { el.dataset.loaded = '1'; resolve(); });
+      el.addEventListener('error', () => { delete scriptPromises[src]; reject(new Error('Could not load ' + src)); });
+      if (!existing) { el.src = src; el.async = true; document.head.appendChild(el); }
+    });
+    return scriptPromises[src];
+  }
+
   window.RB = {
-    STORAGE_KEY, uid, SECTION_TITLES, SECTION_ICONS, DEFAULT_ORDER, SAFE_FONTS, FONT_STACKS, TEMPLATES, ACCENT_PRESETS,
+    STORAGE_KEY, uid, loadScript, SECTION_TITLES, SECTION_ICONS, DEFAULT_ORDER, SAFE_FONTS, FONT_STACKS, TEMPLATES, ACCENT_PRESETS,
     ACTION_VERBS, ACTION_VERB_SET, defaultState, newItem, sampleState, normalize, load, save, loadPrefs, savePrefs,
     isEmpty, getPath, setPath
   };

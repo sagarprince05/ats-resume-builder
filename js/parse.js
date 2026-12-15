@@ -11,6 +11,7 @@
 
   /* ---------------- file readers ---------------- */
   async function pdfToLines(file) {
+    if (!window.pdfjsLib) await RB.loadScript('vendor/pdf.min.js').catch(() => {});
     const pdfjs = window.pdfjsLib;
     if (!pdfjs) throw new Error('The PDF reader did not load. Try a Word or text file instead.');
     pdfjs.GlobalWorkerOptions.workerSrc = 'vendor/pdf.worker.min.js';
@@ -49,6 +50,7 @@
   }
 
   async function docxToLines(file) {
+    if (!window.mammoth) await RB.loadScript('vendor/mammoth.browser.min.js').catch(() => {});
     const mammoth = window.mammoth;
     if (!mammoth) throw new Error('The Word reader did not load. Try a PDF or text file instead.');
     const res = await mammoth.convertToHtml({ arrayBuffer: await file.arrayBuffer() });

@@ -173,7 +173,16 @@
   const pageText = () => (D.querySelector('.page') || { innerText: '' }).innerText;
   const chipText = () => ((D.querySelector('.file-chip, .upload-chip') || { innerText: '' }).innerText).replace(/\s+/g, ' ').trim();
   const step3Text = () => ((D.getElementById('step3') || { innerText: '' }).innerText).replace(/\s+/g, ' ').trim();
+  /* A real paste fires a paste event before the input event; the app uses
+     that to start straight away instead of waiting out the idle timer. */
+  function pasteJdFast(text) {
+    const ta = D.querySelector('textarea'); ta.focus();
+    ta.dispatchEvent(new W.Event('paste', { bubbles: true }));
+    ta.value = text;
+    ta.dispatchEvent(new W.Event('input', { bubbles: true }));
+  }
   const JD = 'Senior Software Engineer. Must have AWS, Kubernetes and TypeScript. Lead a small team and own the CI/CD pipeline.';
+  const JD2 = 'Job Title: Platform Reliability Engineer\nCompany: Northwind Systems\nYou will own Terraform, Kubernetes and on-call for a large fleet.';
 
   /* ---------- tests ---------- */
   async function run() {
@@ -250,6 +259,72 @@
       eq(calls[0].auth, 'Bearer gsk_test_key_1234567890', 'key must be sent as a Bearer token in direct mode');
       eq(calls[0].format, 'json_schema', 'first attempt should use the strict schema');
       assert(/Rewritten for this posting by Groq/.test(D.body.innerText) || /Optimised automatically/.test(D.body.innerText), 'status line missing');
+    });
+
+    await test('boot does not load the 2 MB of upload/export libraries', async () => {
+      // They are fetched by RB.loadScript on first use. Shipping them at boot
+      // is what made the app slow to open.
+      eq(typeof W.docx, 'undefined', 'the Word library must not load at boot');
+      eq(typeof W.pdfjsLib, 'undefined', 'pdf.js must not load at boot');
+      eq(typeof W.mammoth, 'undefined', 'mammoth must not load at boot');
+      eq(D.querySelectorAll('script[src*="vendor/"]').length, 0, 'no vendor script tag may be in the page at boot');
+      eq(typeof W.RB.loadScript, 'function', 'the lazy loader should be available');
+    });
+
+    await test('a finished run is kept under Saved CVs', async () => {
+      eq(W.Library.count(), 1, 'the run just finished should have been saved');
+      const it = W.Library.list()[0];
+      assert(it.role && it.role.length > 3, 'every entry needs a label: ' + it.role);
+      assert(it.jd === JD, 'the posting it was written for is kept with it');
+      eq(it.state.personal.fullName, 'Alice Ahmed', 'the saved CV is the tailored one');
+      eq(D.querySelector('.workspace').dataset.lib, 'on', 'the panel should appear once there is something in it');
+      eq(D.querySelectorAll('.lib-card').length, 1, 'one card');
+      assert(D.querySelector('.lib-card .lib-del'), 'every card needs its own delete cross');
+      assert(!D.getElementById('libFoot').hidden, 'Delete all should be offered');
+    });
+
+    await test('next posting reuses the CV, and a paste starts the rewrite at once', async () => {
+      [...D.querySelectorAll('button')].find(b => /Next job description/i.test(b.textContent)).click();
+      await waitFor(() => !D.querySelector('textarea').value);
+      assert(/Alice Ahmed/.test(chipText()), 'step 1 should still show the uploaded CV: ' + chipText());
+      await waitFor(() => !W.RB.isEmpty(W.RB.load()), 3000);   // the save is debounced
+      calls.length = 0;
+      const t0 = Date.now();
+      pasteJdFast(JD2);                     // no blur: only the paste should trigger it
+      await waitFor(() => calls.some(c => c.url.includes('chat/completions')), 4000);
+      assert(Date.now() - t0 < 2500, 'a pasted posting should not wait out the idle timer');
+      await waitFor(() => W.Library.count() === 2, 15000);
+      const it = W.Library.list()[0];
+      eq(it.role, 'Platform Reliability Engineer', 'role from "Job Title:"');
+      eq(it.company, 'Northwind Systems', 'company from "Company:"');
+    });
+
+    await test('saved CVs: open one, delete one, delete all', async () => {
+      eq(D.querySelectorAll('.lib-card').length, 2, 'two cards');
+      const first = W.Library.list()[0];
+      D.querySelector(`[data-lib-open="${first.id}"]`).click();
+      await waitFor(() => D.querySelector('textarea').value === first.jd, 4000);
+      assert(/Alice Ahmed/.test(pageText()), 'opening a saved CV should show it in the preview');
+
+      const second = W.Library.list()[1];
+      D.querySelector(`[data-lib-del="${second.id}"]`).click();
+      await waitFor(() => W.Library.count() === 1);
+      eq(D.querySelectorAll('.lib-card').length, 1, 'the card goes with it');
+      eq(W.Library.list()[0].id, first.id, 'the other one stays');
+
+      D.getElementById('libClear').click();
+      const m = await waitFor(() => D.querySelector('.modal'));
+      assert(/Delete all 1 saved CV\?/.test(m.querySelector('h3').textContent), 'confirm first: ' + m.querySelector('h3').textContent);
+      m.querySelector('[data-m="ok"]').click();
+      await waitFor(() => W.Library.count() === 0);
+      eq(D.querySelector('.workspace').dataset.lib, 'off', 'the panel goes away when empty');
+      assert(D.getElementById('btnLibrary').hidden, 'and so does its toggle');
+      assert(!W.RB.isEmpty(W.RB.load()), 'deleting saved CVs must not touch the resume being worked on');
+      // Opening a card fronts the preview on a narrow screen; the later tests
+      // read the step column, so hand the app back as it was found.
+      const build = [...D.querySelectorAll('.mtab')].find(t => t.dataset.view === 'editor');
+      if (build) build.click();
+      eq(D.querySelector('.workspace').dataset.view, 'editor');
     });
 
     await test('download menu offers PDF, Word and text; filename from name and title', async () => {

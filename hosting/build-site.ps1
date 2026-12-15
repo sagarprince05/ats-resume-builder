@@ -40,6 +40,12 @@ $relay = if ($Target -eq "github") { "" } else { "/api" }
 $cfg = "window.APP_CONFIG = { groqKey: '', groqModel: '$GroqModel', geminiKey: '', geminiModel: '$GeminiModel', claudeKey: '', claudeModel: '$ClaudeModel', provider: '', relay: '$relay' };`r`n"
 [IO.File]::WriteAllText((Join-Path (Join-Path $out "js") "config.js"), $cfg, (New-Object Text.UTF8Encoding $false))
 
+# Give this build its own service-worker cache, so visitors never end up
+# running new HTML against JavaScript cached from the previous deploy.
+$stamp = (Get-Date).ToUniversalTime().ToString("yyyyMMddHHmmss")
+$sw = [IO.File]::ReadAllText((Join-Path $root "sw.js")).Replace("__BUILD__", $stamp)
+[IO.File]::WriteAllText((Join-Path $out "sw.js"), $sw, (New-Object Text.UTF8Encoding $false))
+
 # Platform files (relay function, headers).
 $platform = Join-Path $PSScriptRoot $Target
 if (Test-Path $platform) {
