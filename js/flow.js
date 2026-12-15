@@ -160,6 +160,8 @@
     const body = `<textarea id="jdInput" class="jd-input" rows="7" placeholder="Paste the full job posting here — responsibilities, requirements, preferred skills.">${esc(jd())}</textarea>
       ${a.on
         ? `<div class="hint jd-hint" style="margin-top:8px">${hint()}</div>`
+        : a.managed
+        ? `<div class="hint jd-hint" style="margin-top:8px">AI rewriting is off right now, so the resume is reordered and reworded to match this posting rather than fully rewritten.</div>`
         : `<div class="ai-card" style="margin-top:10px"><div class="ai-icon">${icon('sparkles')}</div><div class="ai-text"><b>Add an AI key for a real rewrite</b><small>Groq (about 1,000 requests a day) or Google Gemini are free, no card needed, and cover for each other. Anthropic Claude is paid but writes best. Without a key the resume is only reordered.</small></div><button type="button" class="btn btn-primary btn-sm" data-action="ai-settings">Set up</button></div>`}`;
     el.innerHTML = stepShell(2, 'Paste the job description', jd().trim().length >= 20, body);
     if (hadFocus) {

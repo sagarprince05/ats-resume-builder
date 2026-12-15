@@ -156,18 +156,26 @@
 
   /* ---------------- AI settings ---------------- */
   function aiCardHtml() {
-    if (window.AI.isBuiltIn()) return '';   // key is baked in; nothing to configure
+    // Managed build (key baked in, or a relay holds the keys): there is
+    // nothing for the visitor to configure, so never show a key control.
+    if (window.AI.managed()) return window.AI.isConfigured() ? '' : aiOffCardHtml();
     const a = window.AI.active();
     if (a.key) {
       return `<div class="ai-card on"><div class="ai-icon">${icon('sparkles')}</div><div class="ai-text"><b>AI rewriting is on · ${esc(a.spec.name)} ${esc(a.model)}</b><small>Uploaded resumes are read by AI and the resume is rewritten for each job description. Nothing is invented; every change is listed.</small></div><button type="button" class="btn btn-sm" data-action="ai-settings">Change</button></div>`;
     }
     return `<div class="ai-card"><div class="ai-icon">${icon('sparkles')}</div><div class="ai-text"><b>Turn on AI rewriting</b><small>Add a free Groq or Google Gemini API key and the resume will be properly rewritten for each job description, not just reordered. With both keys, Gemini takes over whenever Groq is busy. A paid Anthropic Claude key can be used instead.</small></div><button type="button" class="btn btn-primary btn-sm" data-action="ai-settings">Set up</button></div>`;
   }
+  /* Managed build whose key is not working (relay up but no key set yet,
+     or the relay is unreachable): say so plainly rather than asking the
+     visitor for a key they are not meant to supply. */
+  function aiOffCardHtml() {
+    return `<div class="ai-card off"><div class="ai-icon">${icon('sparkles')}</div><div class="ai-text"><b>AI rewriting is off right now</b><small>The resume is still reordered and reworded to match each job description, and everything else — scoring, templates, PDF download — works as usual.</small></div></div>`;
+  }
   function refreshAiUi() {
     const a = window.AI.active();
     // Built-in key or server relay: hide the whole AI settings entry.
-    $('btnAi').hidden = window.AI.isBuiltIn();
-    if (!window.AI.isBuiltIn()) $('aiMenuNote').textContent = a.key ? `On · ${a.spec.name}${window.AI.alternates().length ? ' + backup' : ''}` : 'Add a free Groq or Gemini key';
+    $('btnAi').hidden = window.AI.managed();
+    if (!window.AI.managed()) $('aiMenuNote').textContent = a.key ? `On · ${a.spec.name}${window.AI.alternates().length ? ' + backup' : ''}` : 'Add a free Groq or Gemini key';
     window.Editor.refreshAiCards();
     window.Flow.refreshAll();
   }
@@ -175,7 +183,7 @@
   window.addEventListener('ai-config-changed', refreshAiUi);
   function openAiSettings() {
     closeMenus();
-    if (window.AI.isBuiltIn()) return;      // no key settings when one is built in
+    if (window.AI.managed()) return;        // no key settings on a managed build
     const cfg = window.AI.load();
     const draft = JSON.parse(JSON.stringify(cfg));
     const liveModels = {};   // provider -> [{id,name,note}]
@@ -921,10 +929,10 @@
       hasResume: () => !RB.isEmpty(state),
       getResult: flowResult,
       describe: () => describeState(state),
-      showAiSettings: () => !window.AI.isBuiltIn(),
+      showAiSettings: () => !window.AI.managed(),
       isSubmitted: () => !!prefs.submitted,
       getUpload: () => (prefs.upload && !RB.isEmpty(state)) ? { name: prefs.upload.name, found: describeState(state), note: prefs.upload.note || '' } : null,
-      getAi: () => { const a = window.AI.active(); return { on: !!a.key, name: a.key ? a.spec.name : '' }; }
+      getAi: () => { const a = window.AI.active(); return { on: !!a.key, name: a.key ? a.spec.name : '', managed: window.AI.managed() }; }
     });
     els.workspace.dataset.mode = prefs.mode === 'edit' ? 'edit' : 'simple';
     bindToolbar();

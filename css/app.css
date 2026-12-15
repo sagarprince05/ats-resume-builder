@@ -384,6 +384,8 @@ html[data-theme="dark"] .tips ul { color: var(--text); }
   width: 36px; height: 36px; border-radius: 11px; display: grid; place-items: center; flex: none;
   background: var(--accent-2); color: #fff;
 }
+.ai-card.off { border-color: var(--border); background: var(--panel); }
+.ai-card.off .ai-icon { background: var(--muted); }
 .ai-card.on { border-color: color-mix(in srgb, var(--ok) 28%, var(--border)); background: linear-gradient(140deg, var(--ok-soft), var(--panel) 75%); }
 .ai-card.on .ai-icon { background: var(--ok); }
 .ai-card .ai-text { flex: 1; min-width: 0; font-size: 13px; }

@@ -189,34 +189,54 @@
 
     const relayConfigured = !!(W.APP_CONFIG && W.APP_CONFIG.relay);
     if (relayConfigured) {
-      await test('missing relay falls back to per-user keys', async () => {
+      await test('relay configured but unreachable: still never asks for a key', async () => {
         // This static test server has no /api/health, so the probe fails.
         eq(W.AI.usingProxy(), false, 'should not be in relay mode');
-        eq(W.AI.isBuiltIn(), false, 'should not hide key settings');
-        assert(!D.getElementById('btnAi').hidden, 'AI settings entry should be visible');
+        eq(W.AI.isBuiltIn(), false, 'no working key, so nothing is configured');
+        eq(W.AI.managed(), true, 'a hosted copy must never fall back to per-visitor keys');
+        assert(D.getElementById('btnAi').hidden, 'AI settings entry must stay hidden');
+        assert(D.querySelector('.ai-card.off'), 'should say AI rewriting is off instead of offering a key field');
+        assert(!D.querySelector('[data-action="ai-settings"]'), 'nothing may open key settings');
+        assert(!D.querySelector('input[type=password]'), 'no key field may be in the page');
       });
     } else {
       await test('no relay configured: per-user key mode', async () => {
-        eq(W.AI.usingProxy(), false); eq(W.AI.isBuiltIn(), false);
+        eq(W.AI.usingProxy(), false); eq(W.AI.isBuiltIn(), false); eq(W.AI.managed(), false);
         assert(D.querySelector('.ai-card'), 'AI setup card should be shown');
       });
     }
 
-    await test('AI settings: save a Groq key and test the connection', async () => {
-      installFakeGroq();
-      [...D.querySelectorAll('button')].find(b => /AI settings/i.test(b.textContent)).click();
-      const m = await waitFor(() => D.querySelector('.modal'));
-      const tabs = [...m.querySelectorAll('#aiProv [data-prov]')].map(b => b.dataset.prov);
-      eq(tabs.join(','), 'groq,gemini,claude', 'provider tabs');
-      const key = m.querySelector('#aiKey'); key.value = 'gsk_test_key_1234567890'; key.dispatchEvent(new W.Event('change', { bubbles: true }));
-      await sleep(400);
-      m.querySelector('#aiTest').click();
-      await waitFor(() => /Connected/.test(m.querySelector('#aiStatus').textContent) || /rejected|error/i.test(m.querySelector('#aiStatus').textContent));
-      assert(/Connected\. Groq works with openai\/gpt-oss-120b/.test(m.querySelector('#aiStatus').textContent), 'status: ' + m.querySelector('#aiStatus').textContent);
-      [...m.querySelectorAll('button')].find(b => b.textContent.trim() === 'Save').click();
-      await waitFor(() => !D.querySelector('.modal'));
-      eq(W.AI.isConfigured(), true, 'key not saved');
-    });
+    // The key dialog exists only where the visitor is the one holding the key.
+    // On a managed copy there is nothing to configure, so the rest of the suite
+    // gets its key through the AI layer instead of through a dialog.
+    if (relayConfigured) {
+      await test('managed copy: no key control anywhere in the page', async () => {
+        installFakeGroq();
+        assert(D.getElementById('btnAi').hidden, 'AI settings entry must stay hidden');
+        assert(!D.querySelector('input[type=password]'), 'no key field may be in the page');
+        assert(!D.querySelector('[data-action="ai-settings"]'), 'nothing may open key settings');
+        const cfg = W.AI.load(); cfg.groq.key = 'gsk_test_key_1234567890'; W.AI.save(cfg);
+        W.dispatchEvent(new W.Event('ai-config-changed'));
+        eq(W.AI.isConfigured(), true, 'seeded key not picked up');
+        assert(!D.querySelector('.ai-card.off'), 'the off notice should go away once a key works');
+      });
+    } else {
+      await test('AI settings: save a Groq key and test the connection', async () => {
+        installFakeGroq();
+        [...D.querySelectorAll('button')].find(b => /AI settings/i.test(b.textContent)).click();
+        const m = await waitFor(() => D.querySelector('.modal'));
+        const tabs = [...m.querySelectorAll('#aiProv [data-prov]')].map(b => b.dataset.prov);
+        eq(tabs.join(','), 'groq,gemini,claude', 'provider tabs');
+        const key = m.querySelector('#aiKey'); key.value = 'gsk_test_key_1234567890'; key.dispatchEvent(new W.Event('change', { bubbles: true }));
+        await sleep(400);
+        m.querySelector('#aiTest').click();
+        await waitFor(() => /Connected/.test(m.querySelector('#aiStatus').textContent) || /rejected|error/i.test(m.querySelector('#aiStatus').textContent));
+        assert(/Connected\. Groq works with openai\/gpt-oss-120b/.test(m.querySelector('#aiStatus').textContent), 'status: ' + m.querySelector('#aiStatus').textContent);
+        [...m.querySelectorAll('button')].find(b => b.textContent.trim() === 'Save').click();
+        await waitFor(() => !D.querySelector('.modal'));
+        eq(W.AI.isConfigured(), true, 'key not saved');
+      });
+    }
 
     await test('upload CV -> paste posting -> optimised automatically', async () => {
       calls.length = 0;
@@ -408,7 +428,8 @@
       const src = await (await fetch(SITE.replace(/index\.html.*$/, '') + 'js/ai.js', { cache: 'no-store' })).text();
       W.eval(src); await W.AI.ready; W.dispatchEvent(new W.Event('ai-config-changed'));
       eq(W.AI.usingProxy(), true, 'relay not detected');
-      eq(W.AI.isBuiltIn(), true); assert(D.getElementById('btnAi').hidden, 'AI settings should be hidden in relay mode');
+      eq(W.AI.isBuiltIn(), true); eq(W.AI.managed(), true);
+      assert(D.getElementById('btnAi').hidden, 'AI settings should be hidden in relay mode');
       assert(!D.querySelector('.ai-card'), 'no key card in relay mode');
       upload(mkFile('erin.txt', 'Erin Evans'));
       await waitFor(() => /Erin Evans/.test(chipText()));

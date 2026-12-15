@@ -148,7 +148,9 @@ AI settings entry in the menu. Upload a CV, paste a posting: the rewrite
 runs through the relay. `https://your-site/api/health` should show
 `{"ok":true,"relay":"ai","keys":{"groq":true,"gemini":false,"claude":false}}`.
 If a key shows false, the variable was not saved or the site was not
-redeployed after adding it.
+redeployed after adding it; the site then says "AI rewriting is off right
+now" and keeps working without the rewrite. A relay build never asks a
+visitor for a key, so a missing key shows up here, not as a key card.
 
 ## Notes
 
@@ -161,9 +163,12 @@ redeployed after adding it.
   runs out rather than charging for the overage, so the hosting itself
   cannot produce a surprise bill. An `ANTHROPIC_API_KEY` is different: that
   is billed by Anthropic per rewrite, with no cap from the host.
-- **Without the relay** (for example on GitHub Pages, which cannot run
-  functions) the same folder still works: the app notices the relay is
-  missing and asks each visitor for their own free key instead.
+- **No key, no key card.** Any folder built for a relay host
+  (`cloudflare`, `netlify`, `vercel`) hides every API-key control for good.
+  If the relay is unreachable or holds no key, the app says "AI rewriting is
+  off right now" and falls back to reordering and rewording the resume -
+  it never asks the visitor for a key. Only the `github` target, which has
+  no relay at all, still offers the key card.
 - **Privacy.** Resumes are processed in the visitor's browser and sent only
   to the AI provider for the rewrite. Nothing is stored on the host.
 - **Updates.** The service worker caches the app for offline use; after a

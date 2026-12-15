@@ -90,7 +90,7 @@
     });
     if (PROVIDERS[raw.provider]) cfg.provider = raw.provider;
     if (typeof raw.useForParse === 'boolean') cfg.useForParse = raw.useForParse;
-    if (BUILT_IN || proxyOk) cfg.useForParse = true;   // nothing to configure, so use it everywhere
+    if (managed()) cfg.useForParse = true;   // nothing to configure, so use it everywhere
     return cfg;
   }
 
@@ -169,6 +169,11 @@
     return keys;
   })();
   function isBuiltIn() { return !!BUILT_IN || proxyOk; }
+  /* True whenever the visitor is never asked for a key: one is baked into
+     the build, or the site has a relay that holds the keys. Unlike
+     isBuiltIn() this stays true while the relay is unreachable or still
+     keyless, so a hosted copy never falls back to showing key settings. */
+  function managed() { return !!BUILT_IN || !!RELAY; }
 
   /* The preferred provider: config's choice if it has a key, else the
      first one that does, in PROVIDER_LIST order (free before paid). */
@@ -697,5 +702,5 @@ ${DATA_MODEL_NOTES}`;
       .sort((a, b) => rank(spec, a.id) - rank(spec, b.id) || a.id.localeCompare(b.id));
   }
 
-  window.AI = { PROVIDERS, PROVIDER_LIST, load, save, active, alternates, isConfigured, isBuiltIn, usingProxy, ready, providerName, parseResume, tailorResume, test, listModels, pickBest };
+  window.AI = { PROVIDERS, PROVIDER_LIST, load, save, active, alternates, isConfigured, isBuiltIn, managed, usingProxy, ready, providerName, parseResume, tailorResume, test, listModels, pickBest };
 })();
