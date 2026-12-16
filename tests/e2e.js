@@ -104,6 +104,9 @@
         const b = JSON.parse(init.body);
         rec.model = b.model; rec.stream = !!b.stream; rec.schema = !!(b.output_config && b.output_config.format); rec.effort = b.output_config && b.output_config.effort; rec.fallbacks = b.fallbacks; rec.thinking = b.thinking && b.thinking.type;
         if (opts.mode === 'claude-refusal') return claudeRefusal(b.model);
+        // The real API compiles the schema into a grammar and 400s when it is
+        // too big; the retry without a schema must still be answered.
+        if (opts.mode === 'claude-bigschema' && rec.schema) return errorReply(400, 'The compiled grammar is too large, which would cause performance issues. Simplify your tool schemas or reduce the number of strict tools.');
         if (opts.mode === 'claude-nocredit') return errorReply(400, 'Your credit balance is too low to access the Anthropic API.');
         if (opts.mode === 'busy' || opts.mode === 'claude-busy') return errorReply(529, 'Overloaded');
         const user = b.messages[0].content;
@@ -480,6 +483,19 @@
       try { await W.AI.tailorResume(W.RB.sampleState(), JD); } catch (e) { msg = e.message; }
       opts.mode = 'ok';
       assert(/out of credit/i.test(msg), 'credit message: ' + msg);
+    });
+
+    await test('Claude rejecting the schema as too large retries without it', async () => {
+      const cfg = W.AI.load(); cfg.claude.key = 'sk-ant-test-key-1234567890'; cfg.provider = 'claude'; W.AI.save(cfg);
+      calls.length = 0; opts.mode = 'claude-bigschema';
+      const res = await W.AI.tailorResume(W.RB.sampleState(), JD);
+      opts.mode = 'ok';
+      assert(res.state.summary.startsWith('CLAUDE summary'), 'the retry must still produce the rewrite');
+      const posts = calls.filter(c => c.provider === 'claude' && c.method === 'POST');
+      eq(posts.length, 2, 'one schema attempt, then one without: ' + posts.map(p => p.schema).join(','));
+      eq(posts[0].schema, true, 'first attempt carries the schema');
+      eq(posts[1].schema, false, 'the retry must drop the schema, not resend it');
+      eq(posts[1].model, posts[0].model, 'the retry stays on the same model');
     });
 
     await test('a paid Claude key is never spent as a silent fallback', async () => {

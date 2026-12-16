@@ -256,6 +256,8 @@
 - Return only the JSON object, with no surrounding prose or code fences.`;
 
   const OVERLOADED = /high demand|overloaded|try again later|resource.?exhausted|unavailable/i;
+  // Claude's structured-output grammar has a size limit a resume schema exceeds.
+  const SCHEMA_TOO_BIG = /grammar is too large|too many strict tools|simplify your tool schemas/i;
   const isBusy = (status, msg) => status === 503 || status === 429 || (status >= 500 && OVERLOADED.test(msg || ''));
 
   /* Try the chosen model, then the provider's fallback models, moving on
@@ -420,9 +422,22 @@
     }, 'Claude');
     const detail = r => (r.json && r.json.error && r.json.error.message) || '';
 
-    const res = await postWithRetries(post, body, detail, retries);
+    let res = await postWithRetries(post, body, detail, retries);
     if (isBusy(res.status, detail(res))) throw busyError(res, 'Claude', detail(res));
     if (res.status === 404) { const e = httpError(res, 'Claude', detail(res)); e.status = 404; throw e; }
+    /* Claude compiles the response schema into a grammar and rejects the
+       request when that grammar grows too large - a full resume schema is
+       past the limit. Drop the schema and lean on the prompt instead,
+       exactly as the Groq and Gemini transports already do. */
+    if (res.status === 400 && SCHEMA_TOO_BIG.test(detail(res))) {
+      const noSchema = JSON.parse(JSON.stringify(body));
+      delete noSchema.output_config.format;
+      noSchema.system += '\n\nReturn a single JSON object matching the described fields exactly. Output nothing but that JSON.';
+      const retry = await post(noSchema);
+      if (retry.ok) res = retry;
+      else if (isBusy(retry.status, detail(retry))) throw busyError(retry, 'Claude', detail(retry));
+      else throw httpError(res, 'Claude', detail(res) || detail(retry));
+    }
     if (!res.ok) throw httpError(res, 'Claude', detail(res));
 
     // Server-sent events: keep the answer text, ignore the thinking blocks.
