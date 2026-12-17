@@ -12,8 +12,9 @@
   const IS_DESKTOP = /[?&]desktop=1/.test(location.search);
 
   let state = RB.load();
-  let prefs = Object.assign({ theme: 'light', zoom: 'fit', hidePdfTips: false, jd: '', welcomeDismissed: false, mode: 'simple', submitted: false, lastRunJd: '' }, RB.loadPrefs());
+  let prefs = Object.assign({ theme: 'light', zoom: 'fit', hidePdfTips: false, jd: '', welcomeDismissed: false, mode: 'simple', submitted: false, lastRunJd: '', highlight: true }, RB.loadPrefs());
   const TAILOR_BASE_KEY = 'atsResumeBuilder.tailorBase';
+  const TAILOR_AFTER_KEY = 'atsResumeBuilder.tailorAfter';   // the rewrite and the user's keep/undo choices
 
   const els = {
     editor: $('editor'), rail: $('rail'), page: $('page'), pageWrap: $('pageWrap'), previewScroll: $('previewScroll'), pageInfo: $('pageInfo'),
@@ -108,10 +109,11 @@
     const gated = isSimple() && !prefs.submitted;
     if (empty) page.innerHTML = '<div class="empty-page"><div>Your resume appears here.</div></div>';
     else if (gated) page.innerHTML = '<div class="empty-page"><div>Your CV is loaded.<br>Click <b>Submit</b> and the optimised resume appears here.</div></div>';
-    else page.innerHTML = window.Preview.render(state);
+    else { page.innerHTML = window.Preview.render(state); markChanges(); }
     els.welcome.hidden = !(empty && !prefs.welcomeDismissed);
     const bar = $('previewActions'); if (bar) bar.hidden = empty || gated;
     window.Exporter.ensurePrintStyle(state);
+    syncHighlightBtn();
     layoutPage();
   }
   function currentScale() {
@@ -123,12 +125,59 @@
     return prefs.zoom;
   }
   function pageCount() { const { h } = pageSizePx(); return Math.max(1, Math.ceil((els.page.offsetHeight - 2) / h)); }
+
+  /* Place the page breaks in the preview where the printed PDF will put
+     them, following the break rules in css/resume.css: a block that would
+     straddle the foot of a page is pushed to the top of the next one by a
+     spacer (hidden in print). Every page then shows its real margins, and
+     the "Page 2" line never cuts through a line of text. */
+  function paginatePreview() {
+    const page = els.page;
+    page.querySelectorAll('.r-break-spacer').forEach(s => s.remove());
+    page.style.minHeight = '';
+    const resume = page.querySelector('.resume');
+    if (!resume) return;
+    const { h } = pageSizePx();
+    const m = (Number(state.settings.margin) || 0.6) * 96;
+    const usable = h - 2 * m;
+    if (usable < 120) return;
+    const topOf = el => { let y = 0; while (el && el !== page) { y += el.offsetTop; el = el.offsetParent; } return y; };
+    const lineH = parseFloat(getComputedStyle(resume).lineHeight) || 18;
+    // Blocks that must not be split, in document order: [first element, last element, element to push]
+    const atoms = [];
+    resume.querySelectorAll('.r-section').forEach(sec => {
+      const h2 = sec.querySelector(':scope > h2');
+      if (h2) atoms.push({ start: h2, end: h2, extra: lineH * 2, push: h2 });   // a heading keeps a couple of lines with it
+      sec.querySelectorAll(':scope > .r-summary, :scope > .r-skill-row, :scope > .r-inline-list, :scope > .r-desc').forEach(el => atoms.push({ start: el, end: el, push: el }));
+      sec.querySelectorAll('.r-item').forEach(item => {
+        const lis = item.querySelectorAll('li');
+        if (lis.length < 5) { atoms.push({ start: item, end: item, push: item }); return; }
+        atoms.push({ start: item, end: lis[0], push: item });                        // head + first bullet
+        for (let i = 1; i < lis.length; i++) atoms.push({ start: lis[i], end: lis[i], push: lis[i] });
+      });
+    });
+    for (const a of atoms) {
+      const t = topOf(a.start);
+      const b = topOf(a.end) + a.end.offsetHeight + (a.extra || 0);
+      const p = Math.max(0, Math.floor((t - m) / h));
+      const pageStart = p * h + m, pageEnd = pageStart + usable;
+      if (b <= pageEnd + 0.5 || t <= pageStart + 1 || b - t > usable) continue;   // fits, already at the top, or taller than a page
+      const sp = document.createElement(a.push.tagName === 'LI' ? 'li' : 'div');
+      sp.className = 'r-break-spacer';
+      sp.setAttribute('aria-hidden', 'true');
+      sp.style.height = ((p + 1) * h + m - t) + 'px';
+      a.push.parentNode.insertBefore(sp, a.push);
+    }
+    const pages = Math.max(1, Math.ceil((page.offsetHeight - 2) / h));
+    if (pages > 1) page.style.minHeight = (pages * h) + 'px';   // show the last sheet at full size
+  }
   function layoutPage() {
     const { w, h } = pageSizePx();
     const scale = currentScale();
     const page = els.page;
     page.style.transform = `scale(${scale})`;
     page.querySelectorAll('.page-break-guide').forEach(g => g.remove());
+    paginatePreview();
     const pages = pageCount();
     for (let p = 1; p < pages; p++) {
       const g = document.createElement('div');
@@ -141,6 +190,13 @@
     els.pageInfo.textContent = pages + (pages === 1 ? ' page' : ' pages');
     els.pageInfo.classList.toggle('over', pages > 2);
     els.pageInfo.title = pages > 2 ? 'Most recruiters expect one or two pages.' : 'Estimated page count when printed.';
+  }
+  /* The 'Show changes' toggle appears only while there is a review. */
+  function syncHighlightBtn() {
+    const b = $('btnHighlight'); if (!b) return;
+    b.hidden = !(review && isSimple() && prefs.submitted && reviewUnits().length);
+    b.setAttribute('aria-pressed', prefs.highlight ? 'true' : 'false');
+    b.classList.toggle('on', !!prefs.highlight);
   }
   function setZoom(z) { prefs.zoom = z; savePrefs(); layoutPage(); }
 
@@ -372,6 +428,8 @@
     savePrefs();
     lastTailor = { changes: [], count: it.changes || 0, at: it.at, ai: !!it.provider, providerName: it.provider || 'AI' };
     jdError = '';
+    // Reviewable against the original upload while that is still kept.
+    if (tailorBase()) startReview(RB.normalize(it.state)); else clearReview();
     replaceState(RB.normalize(it.state), `Opened "${it.role || 'saved CV'}".`);
     renderJdResults();
     if (window.innerWidth <= 900) showMobileView('preview');
@@ -413,7 +471,122 @@
      replaced wholesale (upload, import, sample, clear) the old baseline
      must go, or the next rewrite would re-tailor the previous resume and
      throw the new one away. */
-  function resetTailorBase() { localStorage.removeItem(TAILOR_BASE_KEY); lastTailor = null; jdError = ''; }
+  function resetTailorBase() { localStorage.removeItem(TAILOR_BASE_KEY); lastTailor = null; jdError = ''; clearReview(); }
+
+  /* ---------------- change review ----------------
+     The rewrite as it came back (`after`) and which units the user undid
+     (`decisions[id] = 'before'`). Together with the tailor baseline that
+     is everything needed to show, keep or undo each change, and it is
+     stored so the review survives a reload. */
+  let review = (function () { try { return JSON.parse(localStorage.getItem(TAILOR_AFTER_KEY) || 'null'); } catch (e) { return null; } })();
+  function saveReview() { try { if (review) localStorage.setItem(TAILOR_AFTER_KEY, JSON.stringify(review)); else localStorage.removeItem(TAILOR_AFTER_KEY); } catch (e) { /* ignore */ } }
+  function startReview(after) { review = { after: JSON.parse(JSON.stringify(after)), decisions: {} }; saveReview(); }
+  function clearReview() { review = null; saveReview(); }
+  function reviewUnits() {
+    const base = tailorBase();
+    if (!review || !base) return [];
+    return window.Review.diff(RB.normalize(base.state), RB.normalize(review.after));
+  }
+  /* Keep ('after') or undo ('before') one unit, or every unit when id is '*'. */
+  let reviewLibTimer = null;
+  function setReview(id, side) {
+    const base = tailorBase();
+    if (!review || !base) return;
+    const from = side === 'before' ? RB.normalize(base.state) : RB.normalize(review.after);
+    const units = reviewUnits().filter(u => id === '*' || u.id === id);
+    if (!units.length) return;
+    units.forEach(u => { window.Review.apply(state, u, from); review.decisions[u.id] = side; });
+    saveReview();
+    recordChange('structural');
+    window.Editor.setState(state);
+    renderPreview(); scheduleSave(); scheduleChip();
+    if (drawerOpen()) scheduleAts();
+    renderJdResults();
+    // The saved copy for this posting follows the user's choices.
+    clearTimeout(reviewLibTimer);
+    reviewLibTimer = setTimeout(() => saveToLibrary({ provider: (lastTailor && lastTailor.ai && lastTailor.providerName) || '', changes: (lastTailor && lastTailor.count) || 0 }), 600);
+    toast(id === '*' ? (side === 'before' ? 'Every change undone. Your original wording is back.' : 'Every change kept.') : (side === 'before' ? 'Change undone.' : 'Change kept.'));
+  }
+  /* Tint the lines the rewrite added, so the user sees at a glance what
+     is new. Screen only: print and the Word and text exports never see it. */
+  function markChanges() {
+    if (!prefs.highlight || !review) return;
+    const added = window.Review.addedText(reviewUnits(), review.decisions);
+    if (!added.size) return;
+    const norm = s => s.replace(/\s+/g, ' ').trim().toLowerCase();
+    els.page.querySelectorAll('.resume li, .r-summary, .r-title, .r-desc').forEach(el => { if (added.has(norm(el.textContent))) el.classList.add('r-changed'); });
+    els.page.querySelectorAll('.r-skill-row').forEach(row => {
+      const cat = row.querySelector('.r-skill-cat'); const items = row.lastElementChild;
+      const text = (cat ? cat.textContent + ': ' : '') + (items ? items.textContent : '');
+      if (added.has(norm(text))) row.classList.add('r-changed');
+    });
+  }
+  /* Step 3 once a run has finished: score with its before/after, the
+     posting's keywords, and the changes to keep or undo. */
+  function insightsHtml() {
+    if (RB.isEmpty(state) || !hasJd()) return '';
+    const res = window.ATS.analyze(state, prefs.jd, { pages: pageCount() });
+    const base = tailorBase();
+    const was = base ? window.ATS.analyze(RB.normalize(base.state), prefs.jd, { pages: pageCount() }).score : null;
+    const delta = was == null ? 0 : res.score - was;
+    const color = res.score >= 80 ? 'var(--ok)' : res.score >= 60 ? 'var(--warn)' : 'var(--danger)';
+    const k = res.keywords;
+    let html = `<div class="ins-score">
+        <div class="score-ring sm" style="--pct:${res.score};--c:${color}"><div class="score-num">${res.score}</div></div>
+        <div class="ins-score-text">
+          <b>Your resume is ready</b>
+          ${lastTailor && lastTailor.ai ? `<small>Rewritten for this posting by ${esc(lastTailor.providerName || 'AI')}</small>` : ''}
+          <small>Match score ${res.score}/100${was != null && delta ? ` · <span class="${delta > 0 ? 'up' : 'down'}">${delta > 0 ? '+' : ''}${delta} from your original (${was})</span>` : ''}</small>
+          ${k && k.all.length ? `<small>Keywords matched: ${k.matched.length} of ${k.all.length} (${k.pct}%). Aim for 75–80%, not 100%.</small>` : ''}
+        </div>
+      </div>
+      <div class="hint ins-note">Download it on the right; it is also kept under Saved CVs. The score estimates keyword and format fit, not a guarantee. <button type="button" class="link-btn" data-action="open-ats">See the full report</button></div>`;
+    if (k && k.all.length) {
+      const MAX = 10;
+      const chips = (arr, cls, btn) => arr.slice(0, MAX).map(x => btn ? `<button type="button" class="chip ${cls}" data-action="add-keyword" data-kw="${esc(x)}" title="Add to Skills, only if it is true for you">+ ${esc(x)}</button>` : `<span class="chip ${cls}">${esc(x)}</span>`).join('') + (arr.length > MAX ? `<span class="chip more">+${arr.length - MAX} more</span>` : '');
+      html += `<div class="ins-block">
+        ${k.missing.length ? `<div class="ins-label">Missing from your resume <span>click to add, only if true</span></div><div class="chips">${chips(k.missing, 'missing', true)}</div>` : ''}
+        ${k.matched.length ? `<div class="ins-label">Matched</div><div class="chips">${chips(k.matched, 'matched', false)}</div>` : ''}
+      </div>`;
+    }
+    const units = reviewUnits();
+    if (units.length) {
+      const d = review.decisions;
+      const kept = units.filter(u => d[u.id] !== 'before').length;
+      const row = (t, cls) => `<div class="rv-line ${cls}">${esc(t)}</div>`;
+      html += `<div class="ins-block">
+        <div class="ins-head"><b>Review changes</b><span>${kept} of ${units.length} kept</span>
+          <button type="button" class="btn btn-sm btn-ghost" data-action="review" data-id="*" data-side="after">Keep all</button>
+          <button type="button" class="btn btn-sm btn-ghost" data-action="review" data-id="*" data-side="before">Undo all</button>
+        </div>
+        <div class="rv-list">${units.map(u => {
+          const undone = d[u.id] === 'before';
+          const same = u.after.filter(x => u.before.includes(x));
+          const body = undone
+            ? u.before.map(t => row(t, 'kept-orig')).join('') || row('(was empty)', 'kept-orig')
+            : u.removed.map(t => row(t, 'del')).join('') + u.added.map(t => row(t, 'add')).join('') +
+              (u.reordered ? `<div class="rv-line moved">${u.id === 'sectionOrder' ? 'Sections reordered' : u.id === 'skills' ? 'Skills reordered so the posting\'s requirements come first' : 'Bullets reordered: the most relevant one first'}. Wording unchanged.</div>` : '') +
+              (same.length && !u.reordered ? `<div class="rv-same">${same.length} line${same.length === 1 ? '' : 's'} unchanged</div>` : '');
+          return `<div class="rv-card${undone ? ' undone' : ''}">
+            <div class="rv-top"><span class="rv-sec">${esc(u.section)}</span><b title="${esc(u.title)}">${esc(u.title)}</b>
+              <div class="rv-btns" role="group" aria-label="Keep or undo this change">
+                <button type="button" class="rv-btn${undone ? '' : ' on'}" data-action="review" data-id="${esc(u.id)}" data-side="after" aria-pressed="${!undone}">${icon('check')} Keep</button>
+                <button type="button" class="rv-btn${undone ? ' on' : ''}" data-action="review" data-id="${esc(u.id)}" data-side="before" aria-pressed="${undone}">${icon('undo')} Undo</button>
+              </div></div>
+            <div class="rv-body">${body}</div>
+          </div>`;
+        }).join('')}</div>
+      </div>`;
+    }
+    // The writer's own notes, and suggestions such as the posting's title.
+    const notes = lastTailor && lastTailor.changes ? lastTailor.changes : [];
+    if (notes.length) {
+      html += `<details class="ins-block ins-why"${notes.some(c => c.action) ? ' open' : ''}><summary>Why these changes · ${notes.length}</summary><div class="tailor-changes">` +
+        notes.map(c => `<div class="tc${c.action ? ' suggest' : ''}"><span>${esc(c.text)}</span>${c.action && c.action.type === 'use-title' ? `<button type="button" class="btn btn-sm" data-action="use-title" data-title="${esc(c.action.title)}">Use it</button>` : ''}</div>`).join('') +
+        `</div></details>`;
+    }
+    return `<div class="insights">${html}</div>`;
+  }
 
   /* Automatic optimisation. Runs once both the CV and the job description
      are in place, but only when the user has finished with the text (clicked
@@ -472,6 +645,7 @@
     lastRunJd = '';
     cancelAiRun();
     lastTailor = null; jdError = '';
+    clearReview();
     if (base) { localStorage.removeItem(TAILOR_BASE_KEY); replaceState(RB.normalize(base.state), 'Ready for the next job description.'); }
     else { window.Flow.refreshAll(); renderPreview(); toast('Ready for the next job description.'); }
     setMode('simple');
@@ -527,6 +701,7 @@
       const jdBox = document.getElementById('jdInput');
       const wasFocused = jdBox && document.activeElement === jdBox;
       const caret = wasFocused ? jdBox.selectionStart : 0;
+      startReview(res.state);
       replaceState(res.state, `Resume rewritten for this posting by ${pname}: ${res.changes.length} change${res.changes.length === 1 ? '' : 's'}.`);
       saveToLibrary({ role: title || '', provider: pname, changes: res.changes.length });
       if (wasFocused) { const nb = document.getElementById('jdInput'); if (nb) { nb.focus(); try { nb.setSelectionRange(caret, caret); } catch (e) { /* ignore */ } } }
@@ -550,6 +725,7 @@
     const changed = JSON.stringify(state) !== before;
     if (changed || !lastTailor || !lastTailor.count) lastTailor = { changes: res.changes, count: res.count, at: Date.now() };
     if (changed) {
+      startReview(state);
       saveToLibrary({ changes: res.count });
       recordChange('structural');
       window.Editor.setState(state);
@@ -741,6 +917,8 @@
       case 'edit-details': setMode('edit'); window.Editor.go('personal'); return;
       case 'back-simple': setMode('simple'); return;
       case 'submit': onSubmit(); return;
+      case 'review': setReview(detail.id, detail.side); return;
+      case 'open-ats': openDrawer(); return;
       case 'jd-done': autoRunIfReady(); return;
       case 'try-another': tryAnother(); return;
       case 'dl-pdf': pdfFlow(); return;
@@ -982,6 +1160,8 @@
     $('zoomFit').addEventListener('click', () => setZoom('fit'));
 
     $('btnLibrary').addEventListener('click', toggleLibrary);
+    $('btnHighlight').addEventListener('click', () => { prefs.highlight = !prefs.highlight; savePrefs(); syncHighlightBtn(); renderPreview(); });
+    syncHighlightBtn();
 
     // Mobile tabs
     document.querySelectorAll('.mtab').forEach(b => b.addEventListener('click', () => showMobileView(b.dataset.view)));
@@ -1050,6 +1230,7 @@
       getJd: () => prefs.jd || '',
       hasResume: () => !RB.isEmpty(state),
       getResult: flowResult,
+      insightsHtml,
       describe: () => describeState(state),
       showAiSettings: () => !window.AI.managed(),
       isSubmitted: () => !!prefs.submitted,

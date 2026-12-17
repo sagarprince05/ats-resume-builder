@@ -755,6 +755,67 @@ kbd { font: 11.5px "Segoe UI", system-ui, sans-serif; border: 1px solid var(--bo
   .panel-tools { align-items: flex-start; }
 }
 
+/* ---------- Result dashboard: score, keywords, change review ---------- */
+.go-btn.waiting { opacity: .78; }
+.go-btn.waiting:hover { opacity: 1; }
+.go-nudge { display: flex; align-items: center; justify-content: center; gap: 7px; margin-top: 9px; font-size: 13px; color: var(--warn); font-weight: 600; }
+.go-nudge .ic { width: 16px; height: 16px; flex: none; }
+.jd-compact { display: flex; flex-direction: column; gap: 10px; }
+.jd-snippet { font-size: 12.5px; color: var(--muted); line-height: 1.5; padding: 9px 11px; background: var(--panel-2); border: 1px solid var(--border); border-radius: 9px; }
+.jd-compact-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.insights { display: flex; flex-direction: column; gap: 12px; margin-bottom: 14px; }
+.ins-score { display: flex; align-items: center; gap: 14px; padding: 14px; border-radius: 14px; background: var(--ok-soft); border: 1px solid color-mix(in srgb, var(--ok) 28%, var(--border)); }
+.ins-score .btn { margin-left: auto; align-self: flex-start; flex: none; }
+.score-ring.sm { width: 64px; height: 64px; }
+.score-ring.sm::before { width: 50px; height: 50px; background: var(--panel); }
+.score-ring.sm .score-num { font-size: 19px; }
+.ins-score-text { min-width: 0; }
+.ins-score-text b { display: block; font-size: 14.5px; margin-bottom: 2px; }
+.ins-score-text small { display: block; color: var(--muted); font-size: 12.5px; line-height: 1.45; }
+.ins-score-text .up { color: var(--ok); font-weight: 700; }
+.ins-score-text .down { color: var(--danger); font-weight: 700; }
+.ins-note { margin-top: -4px; }
+.ins-block { border-top: 1px solid var(--border); padding-top: 12px; }
+.ins-label { font-size: 11.5px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); font-weight: 650; margin: 4px 0 6px; }
+.ins-label span { text-transform: none; letter-spacing: 0; font-weight: 500; margin-left: 4px; }
+.ins-label + .chips + .ins-label { margin-top: 10px; }
+.chip.more { cursor: default; color: var(--muted); }
+.ins-head { display: flex; align-items: center; gap: 6px; margin-bottom: 8px; }
+.ins-head b { font-size: 14px; }
+.ins-head span { font-size: 12.5px; color: var(--muted); margin-right: auto; }
+.rv-list { display: flex; flex-direction: column; gap: 8px; }
+.rv-card { border: 1px solid var(--border); border-radius: 11px; background: var(--panel); overflow: hidden; }
+.rv-card.undone { background: var(--panel-2); }
+.rv-top { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-bottom: 1px solid var(--border); }
+.rv-top b { font-size: 12.5px; min-width: 0; line-height: 1.3; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.rv-sec { font-size: 10.5px; text-transform: uppercase; letter-spacing: .05em; font-weight: 700; color: var(--accent-2); background: var(--accent-soft); padding: 2px 7px; border-radius: 5px; flex: none; }
+.rv-btns { margin-left: auto; display: flex; flex: none; border: 1px solid var(--border-2); border-radius: 8px; overflow: hidden; }
+.rv-btn { display: inline-flex; align-items: center; gap: 4px; border: 0; background: transparent; padding: 4px 9px; font: inherit; font-size: 12px; font-weight: 600; color: var(--muted); cursor: pointer; }
+.rv-btn + .rv-btn { border-left: 1px solid var(--border-2); }
+.rv-btn .ic { width: 13px; height: 13px; }
+.rv-btn:hover { color: var(--text); background: var(--panel-2); }
+.rv-btn.on { background: var(--accent-soft); color: var(--accent-2); }
+.rv-btn:focus-visible { outline: none; box-shadow: var(--focus); }
+.rv-body { padding: 8px 10px; display: flex; flex-direction: column; gap: 4px; max-height: 260px; overflow: auto; }
+.rv-line { font-size: 12.5px; line-height: 1.45; padding: 3px 8px 3px 22px; border-radius: 6px; position: relative; overflow-wrap: anywhere; }
+.rv-line::before { position: absolute; left: 8px; top: 3px; font-weight: 700; }
+.rv-line.add { background: var(--ok-soft); color: var(--text); }
+.rv-line.add::before { content: "+"; color: var(--ok); }
+.rv-line.del { background: var(--danger-soft); color: var(--muted); text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--danger) 55%, transparent); }
+.rv-line.del::before { content: "−"; color: var(--danger); }
+.rv-line.kept-orig { color: var(--text); padding-left: 8px; }
+.rv-line.moved { background: var(--accent-soft); color: var(--text); }
+.rv-line.moved::before { content: "\2195"; color: var(--accent-2); }
+.link-btn { border: 0; background: none; padding: 0; font: inherit; color: var(--accent-2); font-weight: 600; cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
+.rv-same { font-size: 11.5px; color: var(--muted); padding: 2px 8px; }
+.ins-why summary { cursor: pointer; font-size: 13px; font-weight: 600; color: var(--muted); margin-bottom: 8px; }
+.ins-why summary:hover { color: var(--text); }
+/* Preview tint for changed lines; never printed (see Print below). */
+.hl-toggle .hl-dot { width: 9px; height: 9px; border-radius: 3px; background: var(--panel-3); border: 1px solid var(--border-2); display: inline-block; }
+.hl-toggle.on .hl-dot { background: #bfe8cf; border-color: #4caf7d; }
+.page .r-changed { background: #e3f6ea; box-shadow: -3px 0 0 #4caf7d; border-radius: 2px; }
+.page .r-skill-row.r-changed, .page .r-summary.r-changed { box-shadow: -4px 0 0 #4caf7d; }
+
 /* ---------- Print ---------- */
 @media print {
   html, body { height: auto; overflow: visible; background: #fff; margin: 0 !important; padding: 0 !important; }
@@ -766,6 +827,7 @@ kbd { font: 11.5px "Segoe UI", system-ui, sans-serif; border: 1px solid var(--bo
   .library { display: none !important; }
   .preview-pane > *:not(.preview-scroll) { display: none !important; }
   .page-break-guide, .empty-page, .preview-actions { display: none !important; }
+  .page .r-changed { background: none !important; box-shadow: none !important; }
   .preview-scroll > *:not(.page-wrap) { display: none !important; }
 
   /* Flatten the on-screen scroll/zoom chain down to a plain document. */

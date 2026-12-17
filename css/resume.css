@@ -46,7 +46,7 @@
 .r-summary { text-align: left; }
 
 /* Items */
-.r-item { margin-bottom: calc(0.6em * var(--r-gap)); break-inside: avoid; }
+.r-item { margin-bottom: calc(0.6em * var(--r-gap)); break-inside: avoid; page-break-inside: avoid; }
 .r-item:last-child { margin-bottom: 0; }
 .r-item-head { display: flex; justify-content: space-between; align-items: baseline; gap: 1em; }
 .r-item-head .r-primary { font-weight: 700; }
@@ -105,8 +105,21 @@
 .tpl-executive .r-section h2::after { content: ""; display: block; width: 3em; border-bottom: 1.5px solid #222; margin: 0.25em auto 0; }
 .tpl-executive .r-summary { text-align: center; padding: 0 1em; }
 
-/* ---------- Page break hints ---------- */
+/* ---------- Page break rules ----------
+   A second page must read as cleanly as the first. Rules, in order:
+   - a heading never sits alone at the foot of a page;
+   - a role's title, company and dates stay together and with its first
+     bullet;
+   - a short entry (up to four bullets) moves to the next page whole;
+   - a long entry may break, but only between bullets, never inside one,
+     so page 1 is not left with a large empty gap.
+   js/app.js mirrors these rules to place the page breaks in the preview. */
+.r-section h2 { break-after: avoid-page; page-break-after: avoid; }
+.r-item-head, .r-item-sub, .r-meta { break-after: avoid-page; page-break-after: avoid; }
+.r-item:has(li:nth-child(5)) { break-inside: auto; page-break-inside: auto; }
+.resume li, .r-skill-row, .r-summary, .r-desc, .r-inline-list { break-inside: avoid; page-break-inside: avoid; }
+.resume p, .resume li { orphans: 2; widows: 2; }
+.r-break-spacer { display: block; list-style: none; margin: 0 !important; padding: 0 !important; pointer-events: none; }
 @media print {
-  .r-section h2 { break-after: avoid-page; page-break-after: avoid; }
-  .r-item { page-break-inside: avoid; }
+  .r-break-spacer { display: none !important; }
 }

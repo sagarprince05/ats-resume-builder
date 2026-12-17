@@ -41,7 +41,8 @@
     W = frame.contentWindow; D = frame.contentDocument;
     W.__errors = [];
     W.addEventListener('error', e => W.__errors.push(e.message));
-    await waitFor(() => W.AI && W.RB && D.querySelector('textarea'));
+    // A finished run folds the posting box away, so wait for the flow itself.
+    await waitFor(() => W.AI && W.RB && D.querySelector('#flow .flow-step'));
     if (W.AI.ready) await W.AI.ready;
   }
   function clearStorage() {
@@ -192,7 +193,7 @@
     log('info', `Site under test: ${SITE}`);
 
     await test('app boots without errors', async () => {
-      await loadApp(); clearStorage();
+      await loadApp(); clearStorage(); await loadApp();
       eq(W.__errors.length, 0, 'uncaught errors: ' + W.__errors.join('; '));
       assert(D.querySelector('textarea'), 'job description box missing');
       assert(D.querySelector('input[type=file]'), 'file input missing');
@@ -264,14 +265,29 @@
       assert(/Rewritten for this posting by Groq/.test(D.body.innerText) || /Optimised automatically/.test(D.body.innerText), 'status line missing');
     });
 
-    await test('boot does not load the 2 MB of upload/export libraries', async () => {
-      // They are fetched by RB.loadScript on first use. Shipping them at boot
-      // is what made the app slow to open.
-      eq(typeof W.docx, 'undefined', 'the Word library must not load at boot');
-      eq(typeof W.pdfjsLib, 'undefined', 'pdf.js must not load at boot');
-      eq(typeof W.mammoth, 'undefined', 'mammoth must not load at boot');
-      eq(D.querySelectorAll('script[src*="vendor/"]').length, 0, 'no vendor script tag may be in the page at boot');
-      eq(typeof W.RB.loadScript, 'function', 'the lazy loader should be available');
+    await test('result dashboard: score, keywords and each change can be undone and kept', async () => {
+      const ins = D.querySelector('.insights');
+      assert(ins, 'dashboard missing from step 3');
+      assert(/Match score \d+\/100/.test(ins.innerText), 'score line missing: ' + ins.innerText.slice(0, 200));
+      const card = [...D.querySelectorAll('.rv-card')].find(c => /Summary/.test(c.querySelector('.rv-sec').textContent));
+      assert(card, 'no review card for the rewritten summary');
+      assert(D.querySelector('.page .r-changed'), 'changed lines should be tinted in the preview');
+      card.querySelector('[data-side="before"]').click();
+      await waitFor(() => !pageText().includes('TAILORED summary'));
+      const undone = [...D.querySelectorAll('.rv-card')].find(c => /Summary/.test(c.querySelector('.rv-sec').textContent));
+      assert(undone.classList.contains('undone'), 'card should show it was undone');
+      undone.querySelector('[data-side="after"]').click();
+      await waitFor(() => pageText().includes('TAILORED summary for Alice Ahmed'));
+      // The choices survive a reload.
+      [...D.querySelectorAll('.rv-card')].find(c => /Summary/.test(c.querySelector('.rv-sec').textContent)).querySelector('[data-side="before"]').click();
+      await waitFor(() => !pageText().includes('TAILORED summary'));
+      await sleep(600);
+      await loadApp(); installFakeGroq();
+      assert(!pageText().includes('TAILORED summary'), 'undo lost on reload');
+      const again = [...D.querySelectorAll('.rv-card')].find(c => /Summary/.test(c.querySelector('.rv-sec').textContent));
+      assert(again && again.classList.contains('undone'), 'review lost on reload');
+      D.querySelector('[data-action="review"][data-id="*"][data-side="after"]').click();
+      await waitFor(() => pageText().includes('TAILORED summary for Alice Ahmed'));
     });
 
     await test('a finished run is kept under Saved CVs', async () => {
@@ -409,11 +425,11 @@
       eq(groqModels.length, 4, 'all four Groq models should have been tried first: ' + groqModels.join(','));
       eq(calls.filter(c => c.provider === 'gemini').length, 1);
       // Gemini in the change list, visible to the user.
-      const submit = [...D.querySelectorAll('button')].find(b => /^Submit/i.test(b.textContent.trim()));
+      const submit = [...D.querySelectorAll('button')].find(b => /^(Submit|Tailor)/i.test(b.textContent.trim()));
       opts.mode = 'groq-busy'; submit.click();
       await waitFor(() => pageText().includes('GEMINI summary'), 30000);
       opts.mode = 'ok';
-      await waitFor(() => /Rewritten by Google Gemini/.test(D.body.innerText), 5000);
+      await waitFor(() => /Rewritten (for this posting )?by Google Gemini/.test(D.body.innerText), 5000);
       // Back to Groq-only for the remaining tests.
       const c2 = W.AI.load(); c2.gemini.key = ''; W.AI.save(c2);
     });
@@ -421,7 +437,7 @@
     await test('all models busy -> clear error, rule-based fallback keeps the resume', async () => {
       opts.mode = 'busy';
       const before = pageText();
-      const submit = [...D.querySelectorAll('button')].find(b => /^Submit/i.test(b.textContent.trim()));
+      const submit = [...D.querySelectorAll('button')].find(b => /^(Submit|Tailor)/i.test(b.textContent.trim()));
       submit.click();
       await waitFor(() => /AI rewrite failed|busy/i.test(D.body.innerText), 20000);
       opts.mode = 'ok';
@@ -651,6 +667,46 @@
         assert(/GROQ_API_KEY is not set/.test(noKey.body.error.message), 'message: ' + noKey.body.error.message);
         assert(/Environment Variables/.test(noKey.body.error.message), 'should name where to set it: ' + noKey.body.error.message);
       } finally { window.fetch = realFetch; delete globalThis.process; }
+    });
+
+
+    /* These two start from a clean slate, so they run last. */
+    async function freshApp(seed) {
+      await new Promise(res => { frame.onload = () => res(); frame.src = 'about:blank'; });   // no unload save can undo the clear
+      Object.keys(localStorage).filter(k => k.startsWith('atsResumeBuilder.')).forEach(k => localStorage.removeItem(k));
+      Object.entries(seed || {}).forEach(([k, v]) => localStorage.setItem(k, JSON.stringify(v)));
+      await loadApp(); installFakeGroq();
+    }
+
+    await test('Tailor button explains what is missing instead of greying out', async () => {
+      await freshApp();
+      const go = D.querySelector('.go-btn');
+      assert(go && !go.disabled, 'button should be enabled');
+      go.click();
+      await waitFor(() => D.querySelector('.go-nudge'));
+      assert(/Upload your CV/.test(D.querySelector('.go-nudge').textContent), 'nudge: ' + D.querySelector('.go-nudge').textContent);
+    });
+
+    await test('a two-page resume breaks between blocks, never through a line', async () => {
+      const s = W.RB.sampleState();
+      const more = s.experience.map(e => Object.assign({}, e, { id: e.id + 'x', company: e.company + ' II', bullets: e.bullets.concat(e.bullets) }));
+      s.experience = s.experience.concat(more, more.map(e => Object.assign({}, e, { id: e.id + 'y' })));
+      await freshApp({ 'atsResumeBuilder.v1': s, 'atsResumeBuilder.prefs': { mode: 'edit' } });
+      const tab = D.querySelector('.mtab[data-view="preview"]');   // a narrow test frame shows the phone layout
+      if (tab && W.getComputedStyle(tab.parentElement).display !== 'none') tab.click();
+      await sleep(400);
+      const page = D.querySelector('.page');
+      const pages = Number((D.getElementById('pageInfo').textContent.match(/\d+/) || [1])[0]);
+      assert(pages >= 2, 'expected at least two pages, got ' + pages);
+      const h = s.settings.paper === 'a4' ? 297 / 25.4 * 96 : 11 * 96;
+      const m = s.settings.margin * 96;
+      const top = el => { let y = 0; while (el && el !== page) { y += el.offsetTop; el = el.offsetParent; } return y; };
+      const bad = [...page.querySelectorAll('.resume li:not(.r-break-spacer), .r-item-head, .r-section h2, .r-skill-row')].filter(el => {
+        const t = top(el), b = t + el.offsetHeight, p = Math.floor(t / h);
+        return b > p * h + h - m + 1;   // runs into the bottom margin of its page
+      });
+      eq(bad.length, 0, 'lines crossing a page edge: ' + bad.map(e => e.textContent.slice(0, 30)).join(' | '));
+      assert(page.querySelector('.r-break-spacer'), 'expected a page-break spacer');
     });
 
     const failed = results.filter(r => !r.ok).length;

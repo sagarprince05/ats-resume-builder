@@ -155,7 +155,9 @@
       relayKeys = (j && j.keys) || {};
       if (proxyOk && !IDS.some(p => relayKeys[p])) proxyOk = false;   // relay exists but holds no key
     } catch (e) { proxyOk = false; }
-    if (!proxyOk) window.dispatchEvent(new Event('ai-config-changed'));
+    // Always repaint: until this answer the app assumed every provider had
+    // a key, so labels such as "Rewritten by Groq" may name the wrong one.
+    window.dispatchEvent(new Event('ai-config-changed'));
   })();
 
   /* Keys baked in at build time. When any is present the app uses them

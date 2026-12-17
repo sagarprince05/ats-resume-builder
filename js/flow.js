@@ -13,6 +13,8 @@
   let upload = null;        // { name, found, note } once a CV has been read
   let uploadBusy = '';      // status text while reading a file
   let uploadError = '';
+  let jdOpen = false;        // posting box reopened after a finished run
+  let nudge = '';           // what is missing, after Tailor was clicked too early
 
   function init(el, cb, options) {
     root = el; emit = cb; opts = options || {};
@@ -25,6 +27,8 @@
   const hasResume = () => !!(opts.hasResume && opts.hasResume());
   const result = () => (opts.getResult ? opts.getResult() : null) || null;
   const ai = () => (opts.getAi ? opts.getAi() : { on: false, name: '' });
+  const finished = () => { const r = result(); return submitted() && ready() && !(r && (r.busy || r.error)); };
+  const compactJd = () => finished() && !jdOpen && !(document.activeElement && document.activeElement.id === 'jdInput');
 
   /* ---------------- rendering ---------------- */
   function render() {
@@ -76,14 +80,20 @@
     if (!el) return;
     const r = result();
     const busy = !!(r && r.busy);
-    let label, hint, disabled;
-    if (busy) { label = 'Optimising…'; hint = r.busyText || ''; disabled = true; }
-    else if (!ready()) { label = 'Submit'; hint = 'Upload your CV and paste the job description. It optimises automatically once both are in.'; disabled = true; }
-    else if (submitted()) { label = 'Submit again'; hint = 'Optimised automatically. Changed something? Submit again to rerun from your original CV.'; disabled = false; }
-    else { label = 'Submit'; hint = 'Optimising starts automatically when you finish the job description, or click Submit now.'; disabled = false; }
+    // After a finished run the posting is folded away and its own
+    // "Tailor again" button takes over; the big button would only repeat it.
+    if (compactJd()) { el.innerHTML = ''; return; }
+    if (ready()) nudge = '';
+    let label, hint;
+    // Never disabled: a greyed-out button does not say what is missing.
+    // Clicked too early, it says so and points at the missing piece.
+    if (busy) { label = 'Tailoring…'; hint = r.busyText || ''; }
+    else if (!ready()) { label = 'Tailor my resume'; hint = 'Upload your CV and paste the job description. It starts automatically once both are in.'; }
+    else if (submitted()) { label = 'Tailor again'; hint = 'Changed the posting? Tailor again to rerun from your original CV.'; }
+    else { label = 'Tailor my resume'; hint = 'Starts automatically when you finish the job description, or click now.'; }
     el.innerHTML = `<div class="go-row">
-        <button type="button" class="btn btn-primary btn-lg go-btn" data-action="submit"${disabled ? ' disabled' : ''}>${busy ? '' : icon('sparkles')} ${esc(label)}</button>
-        <div class="hint go-hint">${esc(hint)}</div>
+        <button type="button" class="btn btn-primary btn-lg go-btn${ready() || busy ? '' : ' waiting'}" data-action="submit"${busy ? ' disabled' : ''}>${busy ? '' : icon('sparkles')} ${esc(label)}</button>
+        ${nudge ? `<div class="go-nudge" role="alert">${icon('info')}<span>${esc(nudge)}</span></div>` : `<div class="hint go-hint">${esc(hint)}</div>`}
       </div>`;
   }
 
@@ -140,6 +150,19 @@
       const who = r && r.ai && r.providerName && !r.busy ? `Rewritten by <b>${esc(r.providerName)}</b>` : `Rewritten automatically by <b>${esc(a.name)}</b>`;
       return `${who}. Every change is listed and nothing is invented.`;
     };
+    // Finished run: fold the posting to a one-line card so step 3 (score,
+    // keywords, changes) has the room.
+    if (compactJd()) {
+      const text = jd().replace(/\s+/g, ' ').trim();
+      el.innerHTML = stepShell(2, 'Job description', true, `<div class="jd-compact">
+          <div class="jd-snippet">${esc(text.slice(0, 150))}${text.length > 150 ? '…' : ''}</div>
+          <div class="jd-compact-actions">
+            <button type="button" class="btn btn-sm" data-action="edit-posting">${icon('edit')} Edit posting</button>
+            <button type="button" class="btn btn-sm" data-action="submit">${icon('sparkles')} Tailor again</button>
+          </div>
+        </div>`);
+      return;
+    }
     // The text box must never be rebuilt while the user is typing in it,
     // or the cursor is lost on every keystroke. Update only the badge and hint.
     const existing = el.querySelector('#jdInput');
@@ -199,14 +222,14 @@
       // Here, just the two ways forward.
       done = true;
       stopProgressMessages();
-      body = `<div class="ready-banner">${icon('check')}<div><b>Your resume is ready</b><small>Download it on the right. It is kept under <b>Saved CVs</b>, so you can come back to it any time.</small></div></div>
+      body = (opts.insightsHtml ? opts.insightsHtml() : '') + `
         <div class="next-row">
           <button type="button" class="btn btn-primary" data-action="next-posting">${icon('plus')} Next job description</button>
           <button type="button" class="btn" data-action="edit-details">${icon('edit')} Edit details by hand</button>
         </div>
         <div class="again-row"><button type="button" class="btn btn-ghost btn-sm" data-action="try-another">${icon('upload')} Use a different CV</button></div>`;
     }
-    el.innerHTML = stepShell(3, done ? 'All done' : 'Your resume', done, body);
+    el.innerHTML = stepShell(3, done ? 'Your tailored resume' : 'Your resume', done, body);
   }
   /* Rotating status lines while the rewrite runs. One request does all
      the work, so these describe the stages in order rather than track them. */
@@ -229,8 +252,10 @@
   function setUpload(info) { upload = info; uploadBusy = ''; uploadError = ''; paintStep1(); paintGo(); paintStep3(); paintStepper(); }
   function setUploadBusy(text) { uploadBusy = text; uploadError = ''; paintStep1(); paintStepper(); }
   function setUploadError(text) { uploadBusy = ''; uploadError = text; paintStep1(); paintStepper(); }
-  function refreshResult() { paintGo(); paintStep3(); paintStep2(); paintFoot(); paintStepper(); }
-  function refreshAll() { paintStep1(); paintStep2(true); paintGo(); paintStep3(); paintFoot(); paintStepper(); }
+  // A new run folds the posting away again once it finishes.
+  const resetOnRun = () => { const r = result(); if (r && r.busy) jdOpen = false; };
+  function refreshResult() { resetOnRun(); paintGo(); paintStep3(); paintStep2(); paintFoot(); paintStepper(); }
+  function refreshAll() { if (!submitted()) jdOpen = false; resetOnRun(); paintStep1(); paintStep2(true); paintGo(); paintStep3(); paintFoot(); paintStepper(); }
   function focusJd() { const t = document.getElementById('jdInput'); if (t) { t.focus(); t.scrollIntoView({ block: 'center', behavior: 'smooth' }); } }
 
   /* ---------------- events ---------------- */
@@ -239,8 +264,17 @@
       const b = e.target.closest('[data-action]');
       if (!b) return;
       const a = b.dataset.action;
-      if (a === 'use-title') { emit('use-title', { title: b.dataset.title }); return; }
-      emit(a);
+      if (a === 'edit-posting') { jdOpen = true; paintStep2(true); paintGo(); focusJd(); return; }
+      if (a === 'submit' && !ready() && !(result() && result().busy)) {
+        nudge = !hasResume() ? 'Upload your CV first, or try the sample.' : 'Paste the job description first. A few lines is enough.';
+        paintGo();
+        if (hasResume()) focusJd();
+        else { const d = document.getElementById('dropzone'); if (d) { d.focus(); d.classList.add('over'); setTimeout(() => d.classList.remove('over'), 900); } }
+        return;
+      }
+      if (a === 'submit') jdOpen = false;
+      // data-* attributes (title, kw, id, side) travel with the action.
+      emit(a, Object.assign({}, b.dataset));
     });
     let pasted = false;
     root.addEventListener('paste', e => { if (e.target.id === 'jdInput') pasted = true; });
