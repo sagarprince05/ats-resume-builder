@@ -257,10 +257,16 @@
 - Use empty strings and empty arrays for anything not present. Never write "N/A", "Unknown" or placeholders.
 - Return only the JSON object, with no surrounding prose or code fences.`;
 
+  // A real posting is a few thousand characters; anything far past that is
+  // pasted page furniture and only costs tokens.
+  const MAX_JD = 20000;
   const OVERLOADED = /high demand|overloaded|try again later|resource.?exhausted|unavailable/i;
   // Claude's structured-output grammar has a size limit a resume schema exceeds.
   const SCHEMA_TOO_BIG = /grammar is too large|too many strict tools|simplify your tool schemas/i;
-  const isBusy = (status, msg) => status === 503 || status === 429 || (status >= 500 && OVERLOADED.test(msg || ''));
+  // The site's own relay says so when its hourly allowance is spent: that is
+  // not a busy model, so do not retry or walk the fallback chain.
+  const RELAY_LIMIT = /site's limit for AI rewrites/i;
+  const isBusy = (status, msg) => !RELAY_LIMIT.test(msg || '') && (status === 503 || status === 429 || (status >= 500 && OVERLOADED.test(msg || '')));
 
   /* Try the chosen model, then the provider's fallback models, moving on
      only when a model is busy or missing. */
@@ -533,6 +539,7 @@
     if ((res.status === 401 || res.status === 403) && proxyOk) return new Error(`The site's ${label} key was rejected. The site owner needs to update it.${d}`);
     if (res.status === 401 || res.status === 403) return new Error(`The ${label} API key was rejected or lacks access to this model.${d}`);
     if (res.status === 404) return new Error(`That ${label} model was not found. Pick a different model in AI settings.${d}`);
+    if (res.status === 429 && RELAY_LIMIT.test(detail)) return new Error(detail);
     if (res.status === 429) return new Error(`${label} rate limit reached${label === 'Gemini' ? ' (free keys have low limits)' : ''}. Wait a moment and try again.`);
     // Keep the server's own wording on 5xx: it usually explains the cause.
     if (res.status >= 500) return new Error(`${label} server error (${res.status}).${d || ' Try again in a moment.'}`);
@@ -663,7 +670,7 @@ Also return:
 - "coaching": for up to 6 rewritten bullets that still have no number, the role or project it sits under ("where"), the bullet text exactly as you wrote it ("bullet"), and one concrete question whose answer would supply the metric ("question", e.g. "How many stores used this forecast, and by what percentage did stock-outs fall?"). Empty array if every bullet already has a number.
 
 ${DATA_MODEL_NOTES}`;
-    const user = `<job_description>\n${jd}\n</job_description>\n\n<resume_json>\n${JSON.stringify(fromState(state), null, 1)}\n</resume_json>\n\nReturn the rewritten resume.`;
+    const user = `<job_description>\n${String(jd).slice(0, MAX_JD)}\n</job_description>\n\n<resume_json>\n${JSON.stringify(fromState(state), null, 1)}\n</resume_json>\n\nReturn the rewritten resume.`;
     const { data, usage, model, provider, providerName: pname, fellBackFrom } = await call({ system, user, schema: TAILOR_SCHEMA, effort: 'high', maxTokens: 32000, signal: opts.signal });
     const next = toState(data, state);
     const changes = (data.changes || []).map(c => ({ text: `${c.section ? c.section + ': ' : ''}${c.description}` }));

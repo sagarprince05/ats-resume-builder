@@ -121,13 +121,17 @@
       if (used) bump(used, 3);
     });
 
-    // Single tokens and bigrams by frequency.
-    const tokens = text.trim().split(' ').map(t => t.replace(/^[./-]+|[./-]+$/g, '')).filter(t => t && t.length > 1 && !/^\d+$/.test(t));
+    // Single tokens and bigrams by frequency. A bigram never spans a comma,
+    // colon, bracket, bullet or sentence end: in "SEO, HubSpot, Tableau"
+    // the pairs "seo hubspot" and "hubspot tableau" are not phrases.
     const isGood = t => !STOP.has(t) && /[a-z]/.test(t);
-    tokens.forEach((t, i) => {
-      if (isGood(t)) bump(t, 1);
-      const n = tokens[i + 1];
-      if (n && isGood(t) && isGood(n)) bump(t + ' ' + n, 1.6);
+    String(jd || '').toLowerCase().split(/[,;:()[\]{}|•·▪●\n\r\t!?]+|\.(?:\s|$)+|\s[-–—]\s/).forEach(clause => {
+      const tokens = norm(clause).trim().split(' ').map(t => t.replace(/^[./-]+|[./-]+$/g, '')).filter(t => t && t.length > 1 && !/^\d+$/.test(t));
+      tokens.forEach((t, i) => {
+        if (isGood(t)) bump(t, 1);
+        const n = tokens[i + 1];
+        if (n && isGood(t) && isGood(n)) bump(t + ' ' + n, 1.6);
+      });
     });
 
     // Remove single words that only ever appear inside a stronger bigram / skill phrase.

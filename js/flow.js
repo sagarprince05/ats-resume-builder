@@ -202,7 +202,7 @@
     const r = result();
     let body, done = false;
     if (!ready()) {
-      body = `<div class="hint">Upload a CV and paste the job description, then click Submit.</div>`;
+      body = `<div class="hint">Upload a CV and paste the job description, then click Tailor my resume.</div>`;
     } else if (r && r.busy) {
       body = `<div class="progress-box">
           <div class="progress-bar"><i></i></div>
@@ -266,7 +266,10 @@
       const a = b.dataset.action;
       if (a === 'edit-posting') { jdOpen = true; paintStep2(true); paintGo(); focusJd(); return; }
       if (a === 'submit' && !ready() && !(result() && result().busy)) {
-        nudge = !hasResume() ? 'Upload your CV first, or try the sample.' : 'Paste the job description first. A few lines is enough.';
+        const jdLen = jd().trim().length;
+        nudge = !hasResume() ? 'Upload your CV first, or try the sample.'
+          : jdLen ? 'That posting is too short to tailor for. Paste a few more lines (at least 20 characters).'
+          : 'Paste the job description first. A few lines is enough.';
         paintGo();
         if (hasResume()) focusJd();
         else { const d = document.getElementById('dropzone'); if (d) { d.focus(); d.classList.add('over'); setTimeout(() => d.classList.remove('over'), 900); } }
@@ -289,7 +292,19 @@
     // Leaving the box counts as "finished": optimise now rather than waiting out the idle timer.
     // Deferred: focusout can fire in the middle of a re-render (the box
     // being replaced), and the handler repaints, which would throw.
-    root.addEventListener('focusout', e => { if (e.target.id === 'jdInput') setTimeout(() => emit('jd-done'), 0); });
+    // Once the run is done, leaving the box also folds the posting away. A
+    // click on a button in the card must land first, so never repaint under
+    // it: wait for the pointer to come up when focus went nowhere in
+    // particular (Safari does not focus buttons on click).
+    const foldIfDone = () => { if (compactJd() && root.querySelector('#jdInput')) { paintStep2(true); paintGo(); } };
+    root.addEventListener('focusout', e => {
+      if (e.target.id !== 'jdInput') return;
+      setTimeout(() => emit('jd-done'), 0);
+      const to = e.relatedTarget;
+      if (to && root.contains(to)) return;
+      if (to) setTimeout(foldIfDone, 0);
+      else document.addEventListener('pointerup', () => setTimeout(foldIfDone, 0), { once: true });
+    });
     root.addEventListener('keydown', e => {
       if (e.target.id === 'dropzone' && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); emit('pick-file'); }
     });

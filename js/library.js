@@ -59,6 +59,7 @@
     write(next);
     return it;
   }
+  function has(jd) { const k = jdKey(jd); return !!k && read().some(o => o.jdKey === k); }
   function jdKey(jd) { return String(jd || '').replace(/\s+/g, ' ').trim().slice(0, 300).toLowerCase(); }
 
   /* ---------------- naming a run ----------------
@@ -212,5 +213,5 @@
     render();
   }
 
-  window.Library = { init, render, list, count, get, add, remove, clear, roleFromJd, companyFromJd, MAX };
+  window.Library = { init, render, list, count, get, add, remove, clear, has, roleFromJd, companyFromJd, MAX };
 })();

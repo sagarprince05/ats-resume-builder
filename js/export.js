@@ -19,7 +19,9 @@
   /* "First_Last_Job_Title" — recruiters see the filename in their inbox and
      ATS list, so name plus target role is the recommended convention. */
   function baseName(state) {
-    const safe = s => clean(s).replace(/[^\w\s-]/g, '').replace(/\s+/g, '_').replace(/_+/g, '_').replace(/^_|_$/g, '');
+    // Keep letters in any script (a Hindi or Chinese name stays readable);
+    // drop only what file systems refuse or that reads badly in a name.
+    const safe = s => clean(s).normalize('NFC').replace(/[^\p{L}\p{M}\p{N}\s_-]/gu, '').replace(/\s+/g, '_').replace(/_+/g, '_').replace(/^_|_$/g, '');
     const n = safe(state.personal.fullName);
     const t = safe(state.personal.title).slice(0, 40);
     if (n && t) return `${n}_${t}`;

@@ -156,13 +156,28 @@ visitor for a key, so a missing key shows up here, not as a key card.
 
 - **Quota.** Everyone who uses the site shares your Groq and Gemini quotas, and
   anything you add a Claude key for is billed to you per rewrite. The relay
-  only accepts calls from the site's own pages, so other websites cannot
-  spend it, and it caps request size. There is no per-visitor daily cap
-  yet, so a single determined visitor can still use up a day's quota.
+  guards both:
+  - a POST must carry this site's own Origin, so other websites and plain
+    scripts (curl, Python) are refused;
+  - each visitor (by IP) gets an hourly allowance, and the whole site a
+    ceiling: Claude 16 calls per visitor and 150 in total an hour, Groq and
+    Gemini 60 and 1,500. One rewrite can take a few calls when a model is
+    busy. Change them with `RELAY_CLAUDE_PER_IP`, `RELAY_CLAUDE_PER_HOUR`,
+    `RELAY_GROQ_PER_IP`, `RELAY_GROQ_PER_HOUR`, `RELAY_GEMINI_PER_IP` and
+    `RELAY_GEMINI_PER_HOUR`;
+  - a request must look like the app's own: a Claude model from
+    `claude-opus-5-5`, `claude-sonnet-5-5`, `claude-haiku-5-5` (override
+    with `RELAY_CLAUDE_MODELS`, comma separated), at most 32,000 output
+    tokens (`RELAY_MAX_TOKENS`), no tools, and a capped request size.
+
+  The counts live in memory per server instance, so treat them as a brake,
+  not a hard cap. If the site is reached through another domain that the
+  relay does not see as its own, list it in `RELAY_ALLOWED_ORIGINS`.
 - **Bill safety.** Vercel's free tier pauses the project when an allowance
   runs out rather than charging for the overage, so the hosting itself
   cannot produce a surprise bill. An `ANTHROPIC_API_KEY` is different: that
-  is billed by Anthropic per rewrite, with no cap from the host.
+  is billed by Anthropic per rewrite, with no cap from the host. Set a
+  monthly spend limit in the Anthropic console as the real ceiling.
 - **No key, no key card.** Any folder built for a relay host
   (`cloudflare`, `netlify`, `vercel`) hides every API-key control for good.
   If the relay is unreachable or holds no key, the app says "AI rewriting is

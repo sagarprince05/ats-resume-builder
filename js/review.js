@@ -101,6 +101,28 @@
     if (from[id] !== undefined) state[id] = clone(from[id]);
   }
 
+  /* The part of a resume one unit covers, comparable across copies. */
+  function slice(state, id) {
+    if (!state) return null;
+    if (id === 'title') return clean(state.personal && state.personal.title);
+    if (id === 'summary') return clean(state.summary);
+    if (id === 'sectionOrder') return state.sectionOrder || [];
+    const m = /^(experience|projects):(\d+)$/.exec(id);
+    if (m) { const e = (state[m[1]] || [])[Number(m[2])]; return e ? strip(e) : null; }
+    return (state[id] || []).map(strip);
+  }
+
+  /* Which side the live resume holds for a unit: 'after' (the rewrite),
+     'before' (the original) or '' when the user has since edited it by hand.
+     Read from the resume itself, so Ctrl+Z and Ctrl+Y can never leave a
+     card saying one thing while the page shows another. */
+  function status(state, unit, base, after) {
+    const now = JSON.stringify(slice(state, unit.id));
+    if (now === JSON.stringify(slice(after, unit.id))) return 'after';
+    if (now === JSON.stringify(slice(base, unit.id))) return 'before';
+    return '';
+  }
+
   /* Text that is new in the kept units, for highlighting in the preview. */
   function addedText(units, decisions) {
     const out = new Set();
@@ -112,5 +134,5 @@
     return out;
   }
 
-  window.Review = { diff, apply, addedText };
+  window.Review = { diff, apply, addedText, status };
 })();

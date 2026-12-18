@@ -108,7 +108,7 @@
     // In the simple flow the result is shown only after Optimise is clicked.
     const gated = isSimple() && !prefs.submitted;
     if (empty) page.innerHTML = '<div class="empty-page"><div>Your resume appears here.</div></div>';
-    else if (gated) page.innerHTML = '<div class="empty-page"><div>Your CV is loaded.<br>Click <b>Submit</b> and the optimised resume appears here.</div></div>';
+    else if (gated) page.innerHTML = '<div class="empty-page"><div>Your CV is loaded.<br>Paste the job description and click <b>Tailor my resume</b>. The tailored version appears here.</div></div>';
     else { page.innerHTML = window.Preview.render(state); markChanges(); }
     els.welcome.hidden = !(empty && !prefs.welcomeDismissed);
     const bar = $('previewActions'); if (bar) bar.hidden = empty || gated;
@@ -429,7 +429,7 @@
     lastTailor = { changes: [], count: it.changes || 0, at: it.at, ai: !!it.provider, providerName: it.provider || 'AI' };
     jdError = '';
     // Reviewable against the original upload while that is still kept.
-    if (tailorBase()) startReview(RB.normalize(it.state)); else clearReview();
+    if (tailorBase()) { startReview(RB.normalize(it.state)); rememberTailor(); } else clearReview();
     replaceState(RB.normalize(it.state), `Opened "${it.role || 'saved CV'}".`);
     renderJdResults();
     if (window.innerWidth <= 900) showMobileView('preview');
@@ -481,11 +481,25 @@
   let review = (function () { try { return JSON.parse(localStorage.getItem(TAILOR_AFTER_KEY) || 'null'); } catch (e) { return null; } })();
   function saveReview() { try { if (review) localStorage.setItem(TAILOR_AFTER_KEY, JSON.stringify(review)); else localStorage.removeItem(TAILOR_AFTER_KEY); } catch (e) { /* ignore */ } }
   function startReview(after) { review = { after: JSON.parse(JSON.stringify(after)), decisions: {} }; saveReview(); }
+  /* The run's notes ("Why these changes") are kept with the review, so they
+     are still there after a reload. */
+  function rememberTailor() { if (review && lastTailor) { review.tailor = lastTailor; saveReview(); } }
+  if (review && review.tailor && !lastTailor) lastTailor = review.tailor;
   function clearReview() { review = null; saveReview(); }
   function reviewUnits() {
     const base = tailorBase();
     if (!review || !base) return [];
     return window.Review.diff(RB.normalize(base.state), RB.normalize(review.after));
+  }
+  /* What each card shows: read from the resume itself, falling back to the
+     last button pressed only once the user has edited that part by hand. */
+  function reviewDecisions(units) {
+    const base = tailorBase();
+    const out = {};
+    if (!review || !base) return out;
+    const b = RB.normalize(base.state), a = RB.normalize(review.after);
+    units.forEach(u => { out[u.id] = window.Review.status(state, u, b, a) || review.decisions[u.id] || 'after'; });
+    return out;
   }
   /* Keep ('after') or undo ('before') one unit, or every unit when id is '*'. */
   let reviewLibTimer = null;
@@ -511,7 +525,8 @@
      is new. Screen only: print and the Word and text exports never see it. */
   function markChanges() {
     if (!prefs.highlight || !review) return;
-    const added = window.Review.addedText(reviewUnits(), review.decisions);
+    const units = reviewUnits();
+    const added = window.Review.addedText(units, reviewDecisions(units));
     if (!added.size) return;
     const norm = s => s.replace(/\s+/g, ' ').trim().toLowerCase();
     els.page.querySelectorAll('.resume li, .r-summary, .r-title, .r-desc').forEach(el => { if (added.has(norm(el.textContent))) el.classList.add('r-changed'); });
@@ -551,7 +566,7 @@
     }
     const units = reviewUnits();
     if (units.length) {
-      const d = review.decisions;
+      const d = reviewDecisions(units);
       const kept = units.filter(u => d[u.id] !== 'before').length;
       const row = (t, cls) => `<div class="rv-line ${cls}">${esc(t)}</div>`;
       html += `<div class="ins-block">
@@ -703,6 +718,7 @@
       const caret = wasFocused ? jdBox.selectionStart : 0;
       startReview(res.state);
       replaceState(res.state, `Resume rewritten for this posting by ${pname}: ${res.changes.length} change${res.changes.length === 1 ? '' : 's'}.`);
+      rememberTailor();
       saveToLibrary({ role: title || '', provider: pname, changes: res.changes.length });
       if (wasFocused) { const nb = document.getElementById('jdInput'); if (nb) { nb.focus(); try { nb.setSelectionRange(caret, caret); } catch (e) { /* ignore */ } } }
     } catch (e) {
@@ -726,11 +742,16 @@
     if (changed || !lastTailor || !lastTailor.count) lastTailor = { changes: res.changes, count: res.count, at: Date.now() };
     if (changed) {
       startReview(state);
+      rememberTailor();
       saveToLibrary({ changes: res.count });
       recordChange('structural');
       window.Editor.setState(state);
       renderPreview(); scheduleSave();
       toast(`Resume optimised for this posting: ${res.count} change${res.count === 1 ? '' : 's'}.`);
+    } else if (!window.Library.has(prefs.jd)) {
+      // Already in the best order for this posting: still keep a copy, so
+      // every posting the user tailored for is under Saved CVs.
+      saveToLibrary({ changes: 0 });
     }
     scheduleChip();
     if (drawerOpen()) scheduleAts();
@@ -848,7 +869,7 @@
         prefs.submitted = false;   // a new CV means a fresh run
         lastRunJd = ''; prefs.lastRunJd = '';   // the posting has not been run against this CV yet
         prefs.upload = { name: file.name, note: aiNote }; savePrefs();
-        replaceState(res.state, hasJd() ? 'CV read. Click Submit when you are ready.' : 'CV read. Now paste the job description.');
+        replaceState(res.state, hasJd() ? 'CV read. Click Tailor my resume when you are ready.' : 'CV read. Now paste the job description.');
         window.Editor.setUploadStatus(foundHtml(file.name, res.found, aiNote));
         window.Flow.setUpload({ name: file.name, found: res.found, note: aiNote });
         if (!isSimple()) {

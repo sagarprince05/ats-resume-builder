@@ -10,7 +10,7 @@
 /* __BUILD__ is replaced with the build's timestamp by hosting/build-site.*,
    so every deploy gets its own cache and the old one is deleted on activate.
    Unreplaced (source tree, desktop build) it is just part of the name. */
-const CACHE = 'ats-resume-builder-v12-__BUILD__';
+const CACHE = 'ats-resume-builder-v13-__BUILD__';
 /* Only the shell is pre-cached. The heavy vendor libraries (docx, pdf.js,
    mammoth - about 2 MB together) are loaded on demand and cached the first
    time they are actually used. */

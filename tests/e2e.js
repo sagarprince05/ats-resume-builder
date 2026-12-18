@@ -276,14 +276,24 @@
       await waitFor(() => !pageText().includes('TAILORED summary'));
       const undone = [...D.querySelectorAll('.rv-card')].find(c => /Summary/.test(c.querySelector('.rv-sec').textContent));
       assert(undone.classList.contains('undone'), 'card should show it was undone');
-      undone.querySelector('[data-side="after"]').click();
+      // Ctrl+Z after a card's Undo brings the rewrite back: the card must follow.
+      const summaryCard = () => [...D.querySelectorAll('.rv-card')].find(c => /Summary/.test(c.querySelector('.rv-sec').textContent));
+      D.getElementById('btnUndo').click();
+      await waitFor(() => pageText().includes('TAILORED summary for Alice Ahmed'));
+      assert(!summaryCard().classList.contains('undone'), 'after Ctrl+Z the card should say kept again');
+      D.getElementById('btnRedo').click();
+      await waitFor(() => !pageText().includes('TAILORED summary'));
+      assert(summaryCard().classList.contains('undone'), 'after Ctrl+Y the card should say undone again');
+      summaryCard().querySelector('[data-side="after"]').click();
       await waitFor(() => pageText().includes('TAILORED summary for Alice Ahmed'));
       // The choices survive a reload.
       [...D.querySelectorAll('.rv-card')].find(c => /Summary/.test(c.querySelector('.rv-sec').textContent)).querySelector('[data-side="before"]').click();
       await waitFor(() => !pageText().includes('TAILORED summary'));
       await sleep(600);
+      const whyBefore = D.querySelectorAll('.ins-why .tc').length;
       await loadApp(); installFakeGroq();
       assert(!pageText().includes('TAILORED summary'), 'undo lost on reload');
+      eq(D.querySelectorAll('.ins-why .tc').length, whyBefore, '"Why these changes" notes should survive a reload');
       const again = [...D.querySelectorAll('.rv-card')].find(c => /Summary/.test(c.querySelector('.rv-sec').textContent));
       assert(again && again.classList.contains('undone'), 'review lost on reload');
       D.querySelector('[data-action="review"][data-id="*"][data-side="after"]').click();
@@ -555,12 +565,21 @@
       eq(g.auth, null, 'no key in the browser for Gemini either');
     });
 
+    /* The relays only take a POST that names this site as its Origin, but a
+       browser refuses to set 'origin' on a Request -- so the relay tests
+       hand the function a stand-in carrying the site's own origin. */
+    const asSite = (req, origin) => ({ url: req.url, method: req.method, signal: req.signal,
+      headers: { get: n => (n === 'origin' ? (origin === undefined ? new URL(req.url).origin : origin) : req.headers.get(n)) },
+      text: () => req.text() });
+    const viaSite = req => (req.method === 'POST' ? asSite(req) : req);
+    const CLAUDE_OK = JSON.stringify({ model: 'claude-opus-5-5', max_tokens: 1000, messages: [{ role: 'user', content: 'hi' }] });
+
     await test('Cloudflare relay function: routing, key injection, guards', async () => {
       const mod = await import('/hosting/cloudflare/functions/api/' + encodeURIComponent('[[path]].js') + '?t=' + Date.now());
       const seen = []; const realFetch = window.fetch;
       window.fetch = async (url, init) => { seen.push({ url: String(url), auth: init.headers.authorization || init.headers['x-goog-api-key'] || init.headers['x-api-key'] }); return new Response('{"choices":[]}', { status: 200, headers: { 'content-type': 'application/json' } }); };
       const ENV = { GROQ_API_KEY: 'gsk_server', GEMINI_API_KEY: 'AQ.server', ANTHROPIC_API_KEY: 'sk-ant-server' };
-      const call = async (path, o = {}, env = ENV) => { const r = await mod.onRequest({ request: new Request('https://x.pages.dev/api/' + path, Object.assign({ method: 'GET' }, o)), env, params: { path: path.split('?')[0].split('/') } }); return { status: r.status, body: await r.json() }; };
+      const call = async (path, o = {}, env = ENV) => { const r = await mod.onRequest({ request: viaSite(new Request('https://x.pages.dev/api/' + path, Object.assign({ method: 'GET' }, o))), env, params: { path: path.split('?')[0].split('/') } }); return { status: r.status, body: await r.json() }; };
       try {
         const h = await call('health'); eq(h.status, 200); eq(h.body.ok, true); eq(h.body.keys.groq, true); eq(h.body.keys.gemini, true); eq(h.body.keys.claude, true);
         eq((await call('health', {}, { GROQ_API_KEY: 'x' })).body.keys.gemini, false);
@@ -568,7 +587,7 @@
         eq(seen[0].auth, 'Bearer gsk_server', 'Groq key must be added server-side'); eq(seen[0].url, 'https://api.groq.com/openai/v1/chat/completions');
         eq((await call('gemini/models/gemini-3.8-flash:generateContent', { method: 'POST', body: '{}' })).status, 200);
         eq(seen[1].auth, 'AQ.server', 'Gemini key must be added server-side'); eq(seen[1].url, 'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent');
-        eq((await call('claude/messages', { method: 'POST', body: '{}' })).status, 200);
+        eq((await call('claude/messages', { method: 'POST', body: CLAUDE_OK })).status, 200);
         eq(seen[2].auth, 'sk-ant-server', 'Claude key must be added server-side'); eq(seen[2].url, 'https://api.anthropic.com/v1/messages');
         eq((await call('groq/models')).status, 200);
         eq((await call('gemini/models?pageSize=200')).status, 200);
@@ -588,14 +607,14 @@
       const mod = await import('/hosting/netlify/netlify/functions/relay.mjs?t=' + Date.now());
       const seen = []; const realFetch = window.fetch;
       window.fetch = async (url, init) => { seen.push({ url: String(url), auth: init.headers.authorization || init.headers['x-goog-api-key'] || init.headers['x-api-key'] }); return new Response('{"choices":[]}', { status: 200, headers: { 'content-type': 'application/json' } }); };
-      const call = async (path, o = {}) => { const r = await mod.default(new Request('https://x.netlify.app/api/' + path, Object.assign({ method: 'GET' }, o))); return { status: r.status, body: await r.json() }; };
+      const call = async (path, o = {}) => { const r = await mod.default(viaSite(new Request('https://x.netlify.app/api/' + path, Object.assign({ method: 'GET' }, o)))); return { status: r.status, body: await r.json() }; };
       try {
         const h = await call('health'); eq(h.status, 200); eq(h.body.ok, true); eq(h.body.keys.gemini, true);
         eq((await call('groq/chat/completions', { method: 'POST', body: '{}' })).status, 200);
         eq(seen[0].auth, 'Bearer gsk_server'); eq(seen[0].url, 'https://api.groq.com/openai/v1/chat/completions');
         eq((await call('gemini/models/gemini-3.8-flash:generateContent', { method: 'POST', body: '{}' })).status, 200);
         eq(seen[1].auth, 'AQ.server'); eq(seen[1].url, 'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent');
-        eq((await call('claude/messages', { method: 'POST', body: '{}' })).status, 200);
+        eq((await call('claude/messages', { method: 'POST', body: CLAUDE_OK })).status, 200);
         eq(seen[2].auth, 'sk-ant-server'); eq(seen[2].url, 'https://api.anthropic.com/v1/messages');
         eq((await call('groq/embeddings')).status, 404);
         eq((await call('groq/chat/completions')).status, 405);
@@ -617,7 +636,7 @@
         return new Request('https://x.vercel.app/api/relay?path=' + p + (q ? '&' + q : ''), Object.assign({ method: 'GET' }, o));
       };
       const viaPathname = (path, o = {}) => new Request('https://x.vercel.app/api/' + path, Object.assign({ method: 'GET' }, o));
-      const call = async (path, o = {}, mk = viaRewrite) => { const r = await mod.default.fetch(mk(path, o)); return { status: r.status, body: await r.json() }; };
+      const call = async (path, o = {}, mk = viaRewrite) => { const r = await mod.default.fetch(viaSite(mk(path, o))); return { status: r.status, body: await r.json() }; };
       try {
         assert(typeof mod.default.fetch === 'function', 'Vercel needs a default export with a fetch() handler');
         eq(mod.config.runtime, 'nodejs', 'streaming passthrough and 300s need the Node runtime');
@@ -634,7 +653,7 @@
           eq((await call('gemini/models/gemini-3.8-flash:generateContent', { method: 'POST', body: '{}' }, mk)).status, 200, label + ': gemini status');
           eq(seen[1].auth, 'AQ.server', label + ': Gemini key must be added server-side');
           eq(seen[1].url, 'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent', label + ': gemini url');
-          eq((await call('claude/messages', { method: 'POST', body: '{}' }, mk)).status, 200, label + ': claude status');
+          eq((await call('claude/messages', { method: 'POST', body: CLAUDE_OK }, mk)).status, 200, label + ': claude status');
           eq(seen[2].auth, 'sk-ant-server', label + ': Claude key must be added server-side');
           eq(seen[2].url, 'https://api.anthropic.com/v1/messages', label + ': claude url');
           // The caller's own query string survives; the internal ?path= never leaks upstream.
@@ -658,7 +677,7 @@
         });
         eq((await mod.default.fetch(withOrigin('https://evil.example'))).status, 403, 'a cross-origin caller must be refused');
         eq((await mod.default.fetch(withOrigin('https://x.vercel.app'))).status, 200, 'the site\'s own pages must be allowed');
-        eq((await mod.default.fetch(withOrigin(null))).status, 200, 'a request without an origin must be allowed');
+        eq((await mod.default.fetch(withOrigin(null))).status, 403, 'a script that sends no origin must be refused');
 
         // A missing key is reported as a server-side setup problem, not a browser one.
         globalThis.process = { env: {} };
@@ -677,6 +696,53 @@
       Object.entries(seed || {}).forEach(([k, v]) => localStorage.setItem(k, JSON.stringify(v)));
       await loadApp(); installFakeGroq();
     }
+
+    await test('relay spending guards on all three hosts: no-origin scripts, odd bodies, hourly limits', async () => {
+      const realFetch = window.fetch; let upstream = 0;
+      window.fetch = async () => { upstream++; return new Response('{}', { status: 200, headers: { 'content-type': 'application/json' } }); };
+      const ENV = { GROQ_API_KEY: 'g', GEMINI_API_KEY: 'm', ANTHROPIC_API_KEY: 'c', RELAY_CLAUDE_PER_IP: '2', RELAY_CLAUDE_PER_HOUR: '3' };
+      const fresh = p => import(p + '?g=' + Math.random());
+      const hosts = [
+        { name: 'vercel', site: 'https://x.vercel.app', ip: 'x-real-ip', load: async () => { const m = await fresh('/api/relay.js'); return r => m.default.fetch(r); } },
+        { name: 'netlify', site: 'https://x.netlify.app', ip: 'x-nf-client-connection-ip', load: async () => { const m = await fresh('/hosting/netlify/netlify/functions/relay.mjs'); return r => m.default(r); } },
+        { name: 'cloudflare', site: 'https://x.pages.dev', ip: 'cf-connecting-ip', load: async () => { const m = await fresh('/hosting/cloudflare/functions/api/' + encodeURIComponent('[[path]].js')); return r => m.onRequest({ request: r, env: ENV, params: { path: new URL(r.url).pathname.replace(/^\/api\//, '').split('/') } }); } }
+      ];
+      try {
+        globalThis.process = { env: ENV };
+        for (const h of hosts) {
+          const run = await h.load();
+          const req = (path, body, origin, ip) => ({ url: h.site + '/api/' + path, method: 'POST',
+            headers: { get: n => (n === 'origin' ? (origin === undefined ? h.site : origin) : n === h.ip ? (ip || '1.1.1.1') : null) }, text: async () => body });
+          const st = async (...a) => { const r = await run(req(...a)); return { status: r.status, retry: r.headers.get('retry-after'), body: await r.json() }; };
+          const claude = o => JSON.stringify(Object.assign({ model: 'claude-opus-5-5', max_tokens: 32000, messages: [{ role: 'user', content: 'hi' }] }, o));
+          const before = upstream;
+          eq((await st('claude/messages', claude(), null)).status, 403, h.name + ': a script that sends no Origin must be refused');
+          eq((await st('claude/messages', claude(), 'https://evil.example')).status, 403, h.name + ': another site must be refused');
+          eq((await st('claude/messages', claude({ model: 'claude-opus-4-1' }))).status, 400, h.name + ': unknown model');
+          eq((await st('claude/messages', claude({ max_tokens: 64000 }))).status, 400, h.name + ': token budget over the cap');
+          eq((await st('claude/messages', claude({ max_tokens: undefined }))).status, 400, h.name + ': missing max_tokens');
+          eq((await st('claude/messages', claude({ tools: [{ type: 'web_search_20250305', name: 'web_search' }] }))).status, 400, h.name + ': tools');
+          eq((await st('claude/messages', claude({ messages: [1, 2, 3] }))).status, 400, h.name + ': a long conversation');
+          eq((await st('claude/messages', 'not json')).status, 400, h.name + ': not JSON');
+          eq((await st('claude/messages', claude({ system: 'x'.repeat(210 * 1024) }))).status, 413, h.name + ': oversized Claude body');
+          eq((await st('groq/chat/completions', JSON.stringify({ tools: [{}] }))).status, 400, h.name + ': Groq tools');
+          eq((await st('gemini/models/gemini-3.8-flash:generateContent', JSON.stringify({ generationConfig: { maxOutputTokens: 100000 } }))).status, 400, h.name + ': Gemini budget');
+          eq(upstream, before, h.name + ': nothing refused may reach a provider');
+          // Two Claude calls an hour per visitor, three for everyone (from ENV).
+          eq((await st('claude/messages', claude())).status, 200, h.name + ': first call');
+          eq((await st('claude/messages', claude())).status, 200, h.name + ': second call');
+          const third = await st('claude/messages', claude());
+          eq(third.status, 429, h.name + ': third call from the same visitor');
+          eq(third.body.error.type, 'relay_limit');
+          assert(/Try again in \d+ minutes?\./.test(third.body.error.message), 'limit message: ' + third.body.error.message);
+          assert(+third.retry >= 60, 'retry-after: ' + third.retry);
+          eq((await st('claude/messages', claude(), undefined, '2.2.2.2')).status, 200, h.name + ': another visitor still gets one');
+          eq((await st('claude/messages', claude(), undefined, '3.3.3.3')).status, 429, h.name + ': the site-wide ceiling holds');
+          eq((await st('groq/chat/completions', '{"max_completion_tokens":32000}')).status, 200, h.name + ': free providers keep their own allowance');
+          eq(upstream, before + 4, h.name + ': only allowed calls reach a provider');
+        }
+      } finally { window.fetch = realFetch; delete globalThis.process; }
+    });
 
     await test('Tailor button explains what is missing instead of greying out', async () => {
       await freshApp();
@@ -707,6 +773,35 @@
       });
       eq(bad.length, 0, 'lines crossing a page edge: ' + bad.map(e => e.textContent.slice(0, 30)).join(' | '));
       assert(page.querySelector('.r-break-spacer'), 'expected a page-break spacer');
+    });
+
+    await test('re-uploading our own Word download gives back the same resume', async () => {
+      const txt = await (await fetch('/samples/sample-resume.txt')).text();
+      const orig = W.ResumeParser.parseText(txt).state;
+      let blob = null; const oc = W.URL.createObjectURL, oa = W.HTMLAnchorElement.prototype.click;
+      W.URL.createObjectURL = b => { blob = b; return 'blob:x'; }; W.HTMLAnchorElement.prototype.click = function () {};
+      try { await W.Exporter.downloadDocx(orig); } finally { W.URL.createObjectURL = oc; W.HTMLAnchorElement.prototype.click = oa; }
+      assert(blob, 'no Word file produced');
+      const back = (await W.ResumeParser.parseFile(new W.File([blob], 'cv.docx'))).state;
+      const row = e => [e.role, e.company, e.location, e.start, e.current ? 'now' : e.end, e.bullets.length].join(' / ');
+      eq(back.experience.map(row).join(' || '), orig.experience.map(row).join(' || '), 'positions');
+      const cert = c => [c.name, c.issuer, c.date].join(' / ');
+      eq(back.certifications.map(cert).join(' || '), orig.certifications.map(cert).join(' || '), 'certifications');
+      const edu = e => [e.degree, e.field, e.school, e.location, e.end].join(' / ');
+      eq(back.education.map(edu).join(' || '), orig.education.map(edu).join(' || '), 'education');
+      eq(back.awards.length, orig.awards.length, 'awards');
+      eq(back.personal.phone, orig.personal.phone, 'phone');
+    });
+
+    await test('download names keep letters in any script', async () => {
+      eq(W.Exporter.baseName({ personal: { fullName: 'आकाश शर्मा', title: 'Data Analyst' } }), 'आकाश_शर्मा_Data_Analyst');
+      eq(W.Exporter.baseName({ personal: { fullName: 'José O\'Brien / Ltd', title: '' } }), 'José_OBrien_Ltd_Resume');
+    });
+
+    await test('posting keywords never pair words across a comma', async () => {
+      const kws = W.ATS.extractKeywords(('We need SEO, HubSpot, Tableau and SQL. A/B testing experience. ').repeat(30));
+      assert(!kws.some(k => /seo hubspot|hubspot tableau|tableau sql/.test(k)), 'phrases across commas: ' + kws.join(', '));
+      ['seo', 'hubspot', 'tableau', 'a/b testing'].forEach(k => assert(kws.includes(k), k + ' missing from ' + kws.join(', ')));
     });
 
     const failed = results.filter(r => !r.ok).length;

@@ -56,14 +56,32 @@
     const res = await mammoth.convertToHtml({ arrayBuffer: await file.arrayBuffer() });
     const doc = new DOMParser().parseFromString('<div>' + res.value + '</div>', 'text/html');
     const lines = [];
+    /* Word resumes put the date or location after a right-aligned tab
+       ("Role<tab>Mar 2021 - Present"). Keep that as a field break, or the
+       role, company and city run together into one phrase. */
+    const text = el => clean(el.textContent.replace(/\t+/g, ' | ')).replace(/^\|\s*|\s*\|$/g, '');
+    const firstTag = el => { for (const c of el.childNodes) { if (c.nodeType === 3 && !c.textContent.trim()) continue; return c.nodeType === 1 ? c.tagName.toLowerCase() : ''; } return ''; };
+    let prevStrong = false;
     const walk = node => {
       node.childNodes.forEach(n => {
         if (n.nodeType !== 1) return;
         const tag = n.tagName.toLowerCase();
-        if (tag === 'li') { lines.push('• ' + clean(n.textContent)); return; }
-        if (tag === 'tr') { lines.push(Array.from(n.querySelectorAll('td,th')).map(c => clean(c.textContent)).filter(Boolean).join(' | ')); return; }
-        if (/^(p|h[1-6])$/.test(tag)) { lines.push(clean(n.textContent)); if (/^h/.test(tag)) lines.push(''); return; }
-        if (tag === 'br') { lines.push(''); return; }
+        if (tag === 'li') { lines.push('• ' + clean(n.textContent.replace(/\t+/g, ' '))); prevStrong = false; return; }
+        if (tag === 'tr') { lines.push(Array.from(n.querySelectorAll('td,th')).map(c => clean(c.textContent)).filter(Boolean).join(' | ')); prevStrong = false; return; }
+        if (/^(p|h[1-6])$/.test(tag)) {
+          const t = text(n), first = firstTag(n);
+          // A bold line followed by an italic one is one entry's heading
+          // ("Role | Dates" over "Company | City", or a certificate over its
+          // issuer), so read the pair as one line.
+          if (t && prevStrong && /^(em|i)$/.test(first) && lines.length && lines[lines.length - 1]) {
+            lines[lines.length - 1] += ' | ' + t; prevStrong = false; return;
+          }
+          lines.push(t);
+          prevStrong = /^(strong|b)$/.test(first) && t !== t.toUpperCase();
+          if (/^h/.test(tag)) { lines.push(''); prevStrong = false; }
+          return;
+        }
+        if (tag === 'br') { lines.push(''); prevStrong = false; return; }
         walk(n);
       });
     };
@@ -96,7 +114,7 @@
   const YEAR = /\b(?:19|20)\d{2}\b/;
   const BULLET = /^\s*(?:[••▪●◦‣⁃➢✓\-\*·▪○●■➢►]|\d+[.)])\s+/;
   const EMAIL = /[\w.+-]+@[\w-]+(?:\.[\w-]+)+/;
-  const PHONE = /(?:\+?\d[\d\s().-]{7,}\d)/;
+  const PHONE = /(?:\+?\(?\d[\d\s().-]{7,}\d)/;
   const LINKEDIN = /(?:https?:\/\/)?(?:www\.)?linkedin\.com\/in\/[\w%-]+\/?/i;
   const GITHUB = /(?:https?:\/\/)?(?:www\.)?github\.com\/[\w-]+\/?/i;
   const URL = /(?:https?:\/\/)?(?:www\.)?[a-z0-9][a-z0-9-]*(?:\.[a-z0-9-]+)*\.(?:com|io|dev|me|net|org|co|app|ai|tech|design|info|us|uk|in|ca|de|fr|es|it|nl|se|ch|xyz|site|page|portfolio)\b(?:\/[\w./-]*)?/i;
@@ -222,10 +240,17 @@
             const url = URL.exec(rest); if (url) { it.link = url[0]; rest = rest.replace(url[0], ''); }
             const parts = rest.split(/\s*[|•·—–]\s*/).map(clean).filter(Boolean);
             it.name = parts[0] || '';
-            if (parts[1]) it.tech = parts.slice(1).join(', ');
+            if (parts[1]) it.tech = parts.slice(1).join(', ').replace(/^(?:technologies|tech(?:nology)?\s*stack|tech|stack|tools|built with)\s*:\s*/i, '');
             it.bullets = e.bullets.filter(b => {
               const m = /^(?:technologies|tech(?:nology)?\s*stack|tech|stack|tools|built with)\s*:\s*(.+)$/i.exec(b);
-              if (m) { it.tech = it.tech ? it.tech + ', ' + m[1] : m[1]; return false; }
+              if (m) {
+                let tech = m[1];
+                const u = URL.exec(tech);
+                if (u && !it.link) { it.link = u[0]; tech = tech.replace(u[0], ''); }
+                tech = tech.split(/\s*\|\s*/).map(clean).filter(Boolean).join(', ');
+                if (tech) it.tech = it.tech ? it.tech + ', ' + tech : tech;
+                return false;
+              }
               return true;
             });
             if (it.name || it.bullets.length) state.projects.push(it);
@@ -249,7 +274,9 @@
             let t = stripBullet(l);
             const y = YEAR.exec(t); if (y) { it.date = y[0]; t = t.replace(/\(?\b(?:19|20)\d{2}\b\)?/, ''); }
             const url = URL.exec(t); if (url && /credly|credential|verify|badge|cert/i.test(url[0])) { it.link = url[0]; t = t.replace(url[0], ''); }
-            const parts = t.split(/\s*[|•·—–]\s*|\s+-\s+|\s*,\s*|\s+by\s+|\s+from\s+|\s*\(\s*|\s*\)\s*/).map(clean).filter(Boolean);
+            // With explicit "|" fields, a dash inside the name ("Architect -
+            // Professional") is part of the name, not a separator.
+            const parts = (t.includes('|') ? t.split(/\s*\|\s*/) : t.split(/\s*[•·—–]\s*|\s+-\s+|\s*,\s*|\s+by\s+|\s+from\s+|\s*\(\s*|\s*\)\s*/)).map(clean).filter(Boolean);
             it.name = parts[0] || ''; it.issuer = parts.slice(1).join(', ');
             if (it.name) state.certifications.push(it);
           });
@@ -258,10 +285,13 @@
         }
         case 'awards': {
           body.filter(Boolean).forEach(l => {
-            const it = RB.newItem('awards');
             let t = stripBullet(l);
+            // A sentence under an award describes it; it is not another award.
+            const prev = state.awards[state.awards.length - 1];
+            if (prev && !prev.description && !YEAR.test(t) && !t.includes('|') && (t.length > 60 || /[.!]$/.test(t))) { prev.description = t; return; }
+            const it = RB.newItem('awards');
             const y = YEAR.exec(t); if (y) { it.date = y[0]; t = t.replace(/\(?\b(?:19|20)\d{2}\b\)?/, ''); }
-            const parts = t.split(/\s*[|•·—–]\s*|\s+-\s+|\s*,\s*/).map(clean).filter(Boolean);
+            const parts = (t.includes('|') ? t.split(/\s*\|\s*/) : t.split(/\s*[•·—–]\s*|\s+-\s+|\s*,\s*/)).map(clean).filter(Boolean);
             it.title = parts[0] || ''; it.issuer = parts[1] || ''; it.description = parts.slice(2).join(', ');
             if (it.title) state.awards.push(it);
           });

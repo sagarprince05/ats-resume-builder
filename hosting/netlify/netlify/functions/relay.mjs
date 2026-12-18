@@ -44,6 +44,82 @@ const PROVIDERS = {
   }
 };
 
+/* ---------------- spending guards ----------------
+   The relay spends the site owner's keys, and the Claude one is paid. So
+   that a stranger's script cannot use it as a free API:
+   1. a POST must come from a page on this site. Browsers always send
+      Origin with a POST, so the app passes; a script has to forge it;
+   2. each visitor (by IP) gets a few calls an hour, and the instance as a
+      whole a ceiling, so even a forged Origin cannot run up a bill;
+   3. a request must look like the app's own: a known Claude model, a
+      bounded token budget and no tools.
+   Counts live in memory, per warm instance. Many cold instances at once
+   could exceed them, so also set a monthly spend limit in the Anthropic
+   console. Tune with RELAY_<PROVIDER>_PER_IP / RELAY_<PROVIDER>_PER_HOUR,
+   RELAY_MAX_TOKENS and RELAY_CLAUDE_MODELS. */
+const HOUR = 3600 * 1000;
+const LIMITS = { claude: { ip: 16, all: 150 }, groq: { ip: 60, all: 1500 }, gemini: { ip: 60, all: 1500 } };
+const CLAUDE_MODELS = ['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5'];
+const CLAUDE_FIELDS = new Set(['model', 'max_tokens', 'stream', 'thinking', 'output_config', 'fallbacks', 'system', 'messages', 'temperature']);
+const CLAUDE_MAX_BODY = 200 * 1024;
+const hits = new Map();
+
+const num = (v, d) => { const n = parseInt(v, 10); return n > 0 ? n : d; };
+
+/* Minutes to wait if this call would pass a limit, else 0 (and count it). */
+function takeSlot(provider, ip, env, now = Date.now()) {
+  const P = provider.toUpperCase();
+  const lim = LIMITS[provider];
+  const keys = [[provider + '|' + ip, num(env['RELAY_' + P + '_PER_IP'], lim.ip)], [provider + '|*', num(env['RELAY_' + P + '_PER_HOUR'], lim.all)]];
+  if (hits.size > 5000) hits.clear();
+  for (const [k, max] of keys) {
+    const list = (hits.get(k) || []).filter(t => now - t < HOUR);
+    hits.set(k, list);
+    if (list.length >= max) return Math.max(1, Math.ceil((HOUR - (now - list[0])) / 60000));
+  }
+  for (const [k] of keys) hits.get(k).push(now);
+  return 0;
+}
+
+/* Why a request body is refused, or '' when it is fine. */
+function badBody(provider, text, env) {
+  let j;
+  try { j = JSON.parse(text); } catch (e) { return 'The request body is not JSON.'; }
+  if (!j || typeof j !== 'object' || Array.isArray(j)) return 'The request body must be a JSON object.';
+  const cap = num(env.RELAY_MAX_TOKENS, 32000);
+  const inRange = t => t == null || (Number.isInteger(t) && t >= 1 && t <= cap);
+  if (provider === 'claude') {
+    if (text.length > CLAUDE_MAX_BODY) return 'Request too large.';
+    const models = env.RELAY_CLAUDE_MODELS ? String(env.RELAY_CLAUDE_MODELS).split(',').map(s => s.trim()).filter(Boolean) : CLAUDE_MODELS;
+    if (!models.includes(j.model)) return 'That Claude model is not offered by this site.';
+    if (j.max_tokens == null || !inRange(j.max_tokens)) return `max_tokens must be between 1 and ${cap}.`;
+    const extra = Object.keys(j).find(k => !CLAUDE_FIELDS.has(k));
+    if (extra) return `The field "${extra}" is not offered by this site.`;
+    if (!Array.isArray(j.messages) || j.messages.length < 1 || j.messages.length > 2) return 'Send one user message.';
+  } else if (provider === 'groq') {
+    if (j.tools || j.functions) return 'Tools are not offered by this site.';
+    if (!inRange(j.max_completion_tokens) || !inRange(j.max_tokens)) return `The token budget must be between 1 and ${cap}.`;
+  } else if (provider === 'gemini') {
+    if (j.tools || j.cachedContent) return 'Tools are not offered by this site.';
+    if (!inRange(j.generationConfig && j.generationConfig.maxOutputTokens)) return `maxOutputTokens must be between 1 and ${cap}.`;
+  }
+  return '';
+}
+
+/* The page's own origin as the browser saw it. Behind a rewrite or proxy
+   the function's URL can carry an internal host, so x-forwarded-host is
+   accepted too; RELAY_ALLOWED_ORIGINS adds extra sites (comma separated). */
+function fromThisSite(origin, url, request, env) {
+  if (!origin) return false;
+  if (origin === url.origin) return true;
+  const fwd = request.headers.get('x-forwarded-host');
+  if (fwd && origin === 'https://' + fwd.split(',')[0].trim()) return true;
+  return String(env.RELAY_ALLOWED_ORIGINS || '').split(',').map(s => s.trim()).filter(Boolean).includes(origin);
+}
+
+/* Netlify sets x-nf-client-connection-ip itself, so callers cannot spoof it. */
+const clientIp = request => request.headers.get('x-nf-client-connection-ip') || String(request.headers.get('x-forwarded-for') || '').split(',')[0].trim() || 'unknown';
+
 export default async (request) => {
   const url = new URL(request.url);
   const rel = url.pathname.replace(/^\/api\/?/, '').replace(/^\/\.netlify\/functions\/relay\/?/, '');
@@ -61,13 +137,23 @@ export default async (request) => {
   const key = env[spec.env];
   if (!key) return json({ error: { message: `${spec.env} is not set on the server. Add it under Site configuration -> Environment variables, then redeploy.` } }, 500);
 
+  // Only this site's own pages may use the relay. A GET (model list) costs
+  // nothing and same-origin GETs carry no Origin; a POST must name this site.
   const origin = request.headers.get('origin');
-  if (origin && origin !== url.origin) return json({ error: { message: 'Forbidden.' } }, 403);
+  if (origin && !fromThisSite(origin, url, request, env)) return json({ error: { message: 'Forbidden.' } }, 403);
 
   let body;
   if (route.method === 'POST') {
+    if (!fromThisSite(origin, url, request, env)) return json({ error: { message: 'Forbidden: use the app on this site.' } }, 403);
     body = await request.text();
     if (body.length > MAX_BODY) return json({ error: { message: 'Request too large.' } }, 413);
+    const why = badBody(parts[0], body, env);
+    if (why) return json({ error: { type: 'relay_refused', message: why } }, why === 'Request too large.' ? 413 : 400);
+    const wait = takeSlot(parts[0], clientIp(request), env);
+    if (wait) {
+      return new Response(JSON.stringify({ error: { type: 'relay_limit', message: `This site's limit for AI rewrites is used up for now. Try again in ${wait} minute${wait === 1 ? '' : 's'}.` } }),
+        { status: 429, headers: { 'content-type': 'application/json', 'cache-control': 'no-store', 'retry-after': String(wait * 60) } });
+    }
   }
   const upstream = await fetch(spec.base + path + url.search, {
     method: route.method,

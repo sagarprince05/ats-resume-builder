@@ -23,6 +23,8 @@
   --warn-soft: #fff5e4;
   --ok: #17935a;
   --ok-soft: #e6f7ee;
+  --ok-ink: #0b6b3a;       /* small text on --ok-soft: 4.5:1 or better */
+  --danger-ink: #b02a2a;   /* small text on --danger-soft */
   --shadow-sm: 0 1px 2px rgba(20, 22, 45, .05);
   --shadow: 0 1px 2px rgba(20, 22, 45, .04), 0 8px 24px rgba(20, 22, 45, .07);
   --shadow-lg: 0 2px 8px rgba(20, 22, 45, .06), 0 24px 64px rgba(20, 22, 45, .18);
@@ -58,6 +60,8 @@ html[data-theme="dark"] {
   --warn-soft: #3a2d17;
   --ok: #43b978;
   --ok-soft: #173325;
+  --ok-ink: #43b978;
+  --danger-ink: #ef6c6c;
   --shadow-sm: 0 1px 2px rgba(0, 0, 0, .4);
   --shadow: 0 1px 2px rgba(0, 0, 0, .4), 0 10px 30px rgba(0, 0, 0, .4);
   --shadow-lg: 0 4px 12px rgba(0, 0, 0, .4), 0 24px 60px rgba(0, 0, 0, .55);
@@ -123,11 +127,11 @@ h1, h2, h3, h4, p { margin: 0; }
 }
 .ats-chip:hover { border-color: var(--border-2); background: var(--panel-3); }
 .ats-chip b { font-size: 14px; color: var(--text); min-width: 22px; text-align: center; }
-.ats-chip.good { border-color: rgba(36,146,90,.4); background: var(--ok-soft); color: var(--ok); }
+.ats-chip.good { border-color: rgba(36,146,90,.4); background: var(--ok-soft); color: var(--ok-ink); }
 .ats-chip.good b { color: var(--ok); }
 .ats-chip.ok { border-color: rgba(214,139,26,.4); background: var(--warn-soft); color: var(--warn); }
 .ats-chip.ok b { color: var(--warn); }
-.ats-chip.bad { border-color: rgba(214,69,69,.4); background: var(--danger-soft); color: var(--danger); }
+.ats-chip.bad { border-color: rgba(214,69,69,.4); background: var(--danger-soft); color: var(--danger-ink); }
 .ats-chip.bad b { color: var(--danger); }
 
 /* ---------- Buttons ---------- */
@@ -609,8 +613,8 @@ html[data-theme="dark"] .welcome { background: rgba(14, 18, 24, .6); }
 .chips { display: flex; flex-wrap: wrap; gap: 5px; }
 .chip { border: 1px solid var(--border-2); background: var(--panel-2); border-radius: 999px; padding: 3px 10px; font-size: 12px; cursor: pointer; color: var(--text); }
 .chip:hover { border-color: var(--accent-2); color: var(--accent); }
-.chip.matched { background: var(--ok-soft); border-color: rgba(36,146,90,.4); color: var(--ok); cursor: default; }
-.chip.missing { background: var(--danger-soft); border-color: rgba(214,69,69,.4); color: var(--danger); }
+.chip.matched { background: var(--ok-soft); border-color: rgba(36,146,90,.4); color: var(--ok-ink); cursor: default; }
+.chip.missing { background: var(--danger-soft); border-color: rgba(214,69,69,.4); color: var(--danger-ink); }
 .chip.missing:hover { border-color: var(--danger); }
 
 /* ---------- ATS drawer ---------- */
